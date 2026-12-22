@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: aeora-email-api
+    env: python
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: TEST_MODE
+        value: "true"
+      - key: SMTP_SERVER
+        value: smtp.gmail.com
+      - key: SMTP_PORT
+        value: "465"
+      - key: EMAIL_DELAY_SECONDS
+        value: "2"
+      - key: MAX_EMAILS_PER_BATCH
+        value: "100"
+      - key: GMAIL_SENDER_EMAIL
+        sync: false
+      - key: GMAIL_APP_PASSWORD
+        sync: false
+      - key: TEST_RECIPIENT_EMAIL
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false

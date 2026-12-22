@@ -1,0 +1,406 @@
+"""Secure Gmail SMTP SSL email sending service with background job tracking.
+
+Safety guarantees:
+  - Sends strictly ONE individual email per recipient (no CC/BCC ever).
+  - Never exposes or logs GMAIL_APP_PASSWORD.
+  - Never automatically retries after an ambiguous send error (prevents duplicates).
+  - Enforces configurable delay and max batch size rate limiting.
+  - Keeps TEST MODE completely isolated from production statuses and logs.
+"""
+
+from datetime import datetime
+from email.message import EmailMessage
+import smtplib
+import socket
+import ssl
+import threading
+import time
+from typing import Any
+import uuid
+
+import config
+import database
+from excel_service import is_valid_email
+
+# In-memory job tracker for live progress polling from the dashboard UI.
+_jobs_lock = threading.Lock()
+_jobs: dict[str, dict[str, Any]] = {}
+_active_job_id: str | None = None
+
+
+def render_template_text(template_text: str, name: str, role: str = "") -> str:
+    """Safely replace {{name}} and {{role}} placeholders (case-insensitive)."""
+    rendered = template_text.replace("{{name}}", name).replace("{{NAME}}", name)
+    rendered = rendered.replace("{{Name}}", name)
+    if role:
+        rendered = rendered.replace("{{role}}", role).replace("{{Role}}", role)
+    return rendered
+
+
+def build_email_message(
+    sender_email: str,
+    target_email: str,
+    subject: str,
+    body: str,
+    test_mode: bool,
+    intended_name: str,
+    intended_role: str,
+) -> EmailMessage:
+    """Construct a single-recipient EmailMessage with zero CC/BCC headers."""
+    msg = EmailMessage()
+    msg["From"] = sender_email
+    msg["To"] = target_email
+
+    if test_mode:
+        msg["Subject"] = f"[TEST] {subject}"
+        banner = (
+            "*** TEST MODE EMAIL - AEORA EMAIL MANAGEMENT DASHBOARD ***\n"
+            f"Intended Recipient : {intended_name}\n"
+            f"Recipient Role     : {intended_role}\n"
+            "No email was sent to the actual recipient.\n"
+            "----------------------------------------------------------\n\n"
+        )
+        msg.set_content(banner + body)
+    else:
+        msg["Subject"] = subject
+        msg.set_content(body)
+
+    return msg
+
+
+def _open_smtp_connection() -> smtplib.SMTP_SSL:
+    """Open and authenticate a secure Gmail SMTP SSL connection."""
+    context = ssl.create_default_context()
+    server = smtplib.SMTP_SSL(
+        config.SMTP_SERVER,
+        config.SMTP_PORT,
+        context=context,
+        timeout=30,
+    )
+    server.login(config.GMAIL_SENDER_EMAIL, config.GMAIL_APP_PASSWORD)
+    return server
+
+
+def get_job_status(job_id: str) -> dict[str, Any] | None:
+    with _jobs_lock:
+        job = _jobs.get(job_id)
+        return dict(job) if job else None
+
+
+def get_active_job() -> dict[str, Any] | None:
+    with _jobs_lock:
+        if not _active_job_id:
+            return None
+        job = _jobs.get(_active_job_id)
+        return dict(job) if job and job["state"] == "running" else None
+
+
+def _update_job(job_id: str, **updates: Any) -> None:
+    with _jobs_lock:
+        if job_id in _jobs:
+            _jobs[job_id].update(updates)
+
+
+def _run_send_job(
+    job_id: str,
+    recipients: list[dict[str, Any]],
+    subject_tpl: str,
+    body_tpl: str,
+    test_mode: bool,
+    test_recipient_email: str,
+    delay_seconds: float,
+) -> None:
+    global _active_job_id
+
+    sent = 0
+    failed = 0
+    skipped = 0
+    fatal_error = ""
+    total = len(recipients)
+
+    if not config.is_smtp_configured():
+        _update_job(
+            job_id,
+            state="failed",
+            finished_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            error=(
+                "Gmail SMTP credentials are not configured on the backend. "
+                "Please set GMAIL_SENDER_EMAIL and GMAIL_APP_PASSWORD in backend/.env."
+            ),
+        )
+        with _jobs_lock:
+            if _active_job_id == job_id:
+                _active_job_id = None
+        return
+
+    try:
+        server = _open_smtp_connection()
+    except smtplib.SMTPAuthenticationError:
+        fatal_error = (
+            "Gmail authentication failed. Please check GMAIL_SENDER_EMAIL and "
+            "make sure GMAIL_APP_PASSWORD is a valid 16-character App Password."
+        )
+        for rec in recipients:
+            database.add_email_log(
+                recipient_name=rec["name"],
+                recipient_email=rec["email"],
+                recipient_role=rec["role"],
+                subject=f"[TEST] {subject_tpl}" if test_mode else subject_tpl,
+                status="Failed",
+                error_message=fatal_error,
+                test_mode=test_mode,
+                delivered_to=test_recipient_email if test_mode else "",
+            )
+            failed += 1
+        _update_job(
+            job_id,
+            state="failed",
+            processed=total,
+            sent=0,
+            failed=failed,
+            skipped=0,
+            error=fatal_error,
+            finished_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        )
+        with _jobs_lock:
+            if _active_job_id == job_id:
+                _active_job_id = None
+        return
+    except (smtplib.SMTPConnectError, socket.gaierror, TimeoutError, OSError) as exc:
+        fatal_error = config.sanitize_error_message(
+            f"Could not connect to Gmail SMTP server ({config.SMTP_SERVER}:{config.SMTP_PORT}): {exc}"
+        )
+        _update_job(
+            job_id,
+            state="failed",
+            processed=0,
+            error=fatal_error,
+            finished_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        )
+        with _jobs_lock:
+            if _active_job_id == job_id:
+                _active_job_id = None
+        return
+    except Exception as exc:
+        fatal_error = config.sanitize_error_message(f"Unexpected SMTP connection error: {exc}")
+        _update_job(
+            job_id,
+            state="failed",
+            processed=0,
+            error=fatal_error,
+            finished_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        )
+        with _jobs_lock:
+            if _active_job_id == job_id:
+                _active_job_id = None
+        return
+
+    try:
+        for index, rec in enumerate(recipients, start=1):
+            name = rec["name"]
+            intended_email = rec["email"]
+            role = rec["role"]
+            target_email = test_recipient_email if test_mode else intended_email
+
+            personalized_subject = render_template_text(subject_tpl, name, role)
+            personalized_body = render_template_text(body_tpl, name, role)
+            log_subject = (
+                f"[TEST] {personalized_subject}" if test_mode else personalized_subject
+            )
+
+            _update_job(
+                job_id,
+                current_recipient=name,
+                processed=index - 1,
+            )
+
+            # Validate target address right before sending.
+            if not is_valid_email(target_email):
+                err = "Invalid recipient email address"
+                database.add_email_log(
+                    recipient_name=name,
+                    recipient_email=intended_email,
+                    recipient_role=role,
+                    subject=log_subject,
+                    status="Skipped",
+                    error_message=err,
+                    test_mode=test_mode,
+                    delivered_to=target_email if test_mode else "",
+                )
+                skipped += 1
+                _update_job(job_id, processed=index, sent=sent, failed=failed, skipped=skipped)
+                continue
+
+            msg = build_email_message(
+                sender_email=config.GMAIL_SENDER_EMAIL,
+                target_email=target_email,
+                subject=personalized_subject,
+                body=personalized_body,
+                test_mode=test_mode,
+                intended_name=name,
+                intended_role=role,
+            )
+
+            # NOTE: Intentionally NO automatic retry after send_message() raises
+            # an ambiguous error, to guarantee we never double-send an email.
+            try:
+                server.send_message(msg)
+                status = "Test Sent" if test_mode else "Sent"
+                database.add_email_log(
+                    recipient_name=name,
+                    recipient_email=intended_email,
+                    recipient_role=role,
+                    subject=log_subject,
+                    status=status,
+                    error_message="",
+                    test_mode=test_mode,
+                    delivered_to=target_email if test_mode else "",
+                )
+                if not test_mode:
+                    database.set_recipient_status(rec["id"], "Sent", mark_sent_time=True)
+                sent += 1
+
+            except smtplib.SMTPAuthenticationError:
+                fatal_error = "Gmail authentication error mid-batch. Stopped safely."
+                database.add_email_log(
+                    recipient_name=name,
+                    recipient_email=intended_email,
+                    recipient_role=role,
+                    subject=log_subject,
+                    status="Failed",
+                    error_message=fatal_error,
+                    test_mode=test_mode,
+                    delivered_to=target_email if test_mode else "",
+                )
+                if not test_mode:
+                    database.set_recipient_status(rec["id"], "Failed")
+                failed += 1
+                _update_job(job_id, processed=index, sent=sent, failed=failed, skipped=skipped)
+                break
+
+            except smtplib.SMTPRecipientsRefused:
+                err = "Recipient email address was rejected by Gmail."
+                database.add_email_log(
+                    recipient_name=name,
+                    recipient_email=intended_email,
+                    recipient_role=role,
+                    subject=log_subject,
+                    status="Failed",
+                    error_message=err,
+                    test_mode=test_mode,
+                    delivered_to=target_email if test_mode else "",
+                )
+                if not test_mode:
+                    database.set_recipient_status(rec["id"], "Failed")
+                failed += 1
+
+            except (smtplib.SMTPException, OSError) as exc:
+                err = config.sanitize_error_message(
+                    f"Delivery error (not auto-retried to avoid duplicates): {exc}"
+                )
+                database.add_email_log(
+                    recipient_name=name,
+                    recipient_email=intended_email,
+                    recipient_role=role,
+                    subject=log_subject,
+                    status="Failed",
+                    error_message=err,
+                    test_mode=test_mode,
+                    delivered_to=target_email if test_mode else "",
+                )
+                if not test_mode:
+                    database.set_recipient_status(rec["id"], "Failed")
+                failed += 1
+
+            except Exception as exc:
+                err = config.sanitize_error_message(f"Unexpected error: {exc}")
+                database.add_email_log(
+                    recipient_name=name,
+                    recipient_email=intended_email,
+                    recipient_role=role,
+                    subject=log_subject,
+                    status="Failed",
+                    error_message=err,
+                    test_mode=test_mode,
+                    delivered_to=target_email if test_mode else "",
+                )
+                if not test_mode:
+                    database.set_recipient_status(rec["id"], "Failed")
+                failed += 1
+
+            _update_job(job_id, processed=index, sent=sent, failed=failed, skipped=skipped)
+
+            if index < total and delay_seconds > 0:
+                time.sleep(delay_seconds)
+    finally:
+        try:
+            server.quit()
+        except Exception:
+            pass
+        with _jobs_lock:
+            if _active_job_id == job_id:
+                _active_job_id = None
+
+    final_state = "failed" if fatal_error else "completed"
+    _update_job(
+        job_id,
+        state=final_state,
+        current_recipient="",
+        sent=sent,
+        failed=failed,
+        skipped=skipped,
+        error=fatal_error,
+        finished_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    )
+
+
+def start_send_job(
+    category: str,
+    recipients: list[dict[str, Any]],
+    subject_tpl: str,
+    body_tpl: str,
+    test_mode: bool,
+    test_recipient_email: str,
+    delay_seconds: float,
+) -> dict[str, Any]:
+    """Create and launch a background sending job."""
+    global _active_job_id
+
+    with _jobs_lock:
+        if _active_job_id and _jobs.get(_active_job_id, {}).get("state") == "running":
+            raise RuntimeError("Another email sending job is already running.")
+
+        job_id = str(uuid.uuid4())[:8]
+        job = {
+            "job_id": job_id,
+            "state": "running",
+            "category": category,
+            "test_mode": test_mode,
+            "total": len(recipients),
+            "processed": 0,
+            "sent": 0,
+            "failed": 0,
+            "skipped": 0,
+            "current_recipient": "",
+            "error": "",
+            "started_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "finished_at": "",
+        }
+        _jobs[job_id] = job
+        _active_job_id = job_id
+
+    thread = threading.Thread(
+        target=_run_send_job,
+        args=(
+            job_id,
+            recipients,
+            subject_tpl,
+            body_tpl,
+            test_mode,
+            test_recipient_email,
+            delay_seconds,
+        ),
+        daemon=True,
+    )
+    thread.start()
+    return dict(job)

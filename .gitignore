@@ -1,0 +1,32 @@
+# Secrets & environment variables (NEVER commit!)
+.env
+.env.*
+!.env.example
+backend/.env
+frontend/.env
+frontend/.env.local
+
+# Real recipient data, uploaded Excel files & SQLite DB
+backend/data/
+*.db
+*.sqlite
+*.sqlite3
+*.xlsx
+!backend/sample_recipients.xlsx
+
+# Node & build artifacts
+node_modules/
+frontend/node_modules/
+frontend/dist/
+
+# Python cache & virtual environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+
+# IDE & OS
+.vscode/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,110 @@
+import React from "react";
+import { ShieldCheck, Radio, Leaf, RefreshCw } from "lucide-react";
+
+const NAV_LINKS = [
+  { id: "overview", label: "Overview" },
+  { id: "recipients", label: "Recipients" },
+  { id: "template", label: "Template" },
+  { id: "send", label: "Send Emails" },
+  { id: "logs", label: "Logs" },
+];
+
+export default function Header({
+  testMode,
+  onToggleMode,
+  smtpConfigured,
+  onRefresh,
+  refreshing,
+}) {
+  return (
+    <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur">
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-3.5 sm:px-6 lg:px-8">
+        {/* Brand */}
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-aeora-700 text-white shadow-sm">
+            <Leaf className="h-5 w-5" />
+          </div>
+          <div>
+            <h1 className="text-lg font-bold tracking-tight text-slate-900 sm:text-xl">
+              AEORA <span className="font-normal text-slate-400">–</span>{" "}
+              <span className="text-aeora-700">Email Management Dashboard</span>
+            </h1>
+            <p className="text-xs text-slate-500">
+              Manage recipients, edit templates, and send personalized individual emails
+            </p>
+          </div>
+        </div>
+
+        {/* Right controls */}
+        <div className="flex items-center gap-2.5">
+          <span
+            className={`hidden items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium sm:inline-flex ${
+              smtpConfigured
+                ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200"
+                : "bg-amber-50 text-amber-700 ring-1 ring-amber-200"
+            }`}
+            title={
+              smtpConfigured
+                ? "Gmail SMTP credentials are configured securely on the backend"
+                : "Add GMAIL_SENDER_EMAIL and GMAIL_APP_PASSWORD to backend/.env"
+            }
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                smtpConfigured ? "bg-emerald-500" : "bg-amber-500"
+              }`}
+            />
+            {smtpConfigured ? "Gmail Ready" : "SMTP Setup Needed"}
+          </span>
+
+          <button
+            onClick={onToggleMode}
+            className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ring-1 ${
+              testMode
+                ? "bg-aeora-50 text-aeora-800 ring-aeora-300 hover:bg-aeora-100"
+                : "bg-rose-50 text-rose-700 ring-rose-300 hover:bg-rose-100"
+            }`}
+            title="Click to switch between safe Test Mode and Live Sending Mode"
+          >
+            {testMode ? (
+              <>
+                <ShieldCheck className="h-3.5 w-3.5" />
+                TEST MODE: ON
+              </>
+            ) : (
+              <>
+                <Radio className="h-3.5 w-3.5 animate-pulse" />
+                LIVE MODE
+              </>
+            )}
+          </button>
+
+          <button
+            onClick={onRefresh}
+            disabled={refreshing}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition hover:bg-slate-50 hover:text-slate-900 disabled:opacity-50"
+            title="Refresh dashboard data"
+            aria-label="Refresh dashboard data"
+          >
+            <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
+          </button>
+        </div>
+      </div>
+
+      {/* Quick section nav */}
+      <div className="border-t border-slate-100 bg-slate-50/70">
+        <div className="mx-auto flex max-w-7xl items-center gap-1 overflow-x-auto px-4 py-1.5 sm:px-6 lg:px-8">
+          {NAV_LINKS.map((link) => (
+            <a
+              key={link.id}
+              href={`#${link.id}`}
+              className="whitespace-nowrap rounded-lg px-3 py-1 text-xs font-medium text-slate-600 transition hover:bg-white hover:text-aeora-700 hover:shadow-sm"
+            >
+              {link.label}
+            </a>
+          ))}
+        </div>
+      </div>
+    </header>
+  );
+}
