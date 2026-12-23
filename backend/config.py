@@ -48,6 +48,13 @@ _RAW_GMAIL_APP_PASSWORD: str = os.getenv("GMAIL_APP_PASSWORD", "").strip()
 GMAIL_APP_PASSWORD: str = _RAW_GMAIL_APP_PASSWORD.replace(" ", "")
 TEST_RECIPIENT_EMAIL: str = os.getenv("TEST_RECIPIENT_EMAIL", "").strip()
 
+# Brevo HTTPS API (recommended for Render Free tier where SMTP ports 25/465/587 are blocked)
+BREVO_API_KEY: str = os.getenv("BREVO_API_KEY", "").strip()
+BREVO_SENDER_EMAIL: str = (
+    os.getenv("BREVO_SENDER_EMAIL", "").strip() or GMAIL_SENDER_EMAIL
+)
+BREVO_SENDER_NAME: str = os.getenv("BREVO_SENDER_NAME", "Team Aeora").strip() or "Team Aeora"
+
 # Admin Dashboard Authentication (never expose to frontend or logs)
 ADMIN_USERNAME: str = os.getenv("ADMIN_USERNAME", "admin").strip() or "admin"
 ADMIN_PASSWORD: str = os.getenv("ADMIN_PASSWORD", "")
@@ -99,6 +106,18 @@ def is_admin_auth_configured() -> bool:
     return ADMIN_PASSWORD.strip().lower() not in _PLACEHOLDER_ADMIN_PASSWORDS
 
 
+_PLACEHOLDER_BREVO_KEYS = {"", "your_brevo_api_key", "xkeysib-your_key_here"}
+
+
+def is_brevo_configured() -> bool:
+    """Return True if Brevo HTTPS API key and sender email are configured."""
+    if BREVO_API_KEY.lower() in _PLACEHOLDER_BREVO_KEYS:
+        return False
+    if BREVO_SENDER_EMAIL.lower() in _PLACEHOLDER_EMAILS:
+        return False
+    return True
+
+
 def is_smtp_configured() -> bool:
     """Return True if Gmail sender email and app password look configured."""
     if GMAIL_SENDER_EMAIL.lower() in _PLACEHOLDER_EMAILS:
@@ -106,6 +125,29 @@ def is_smtp_configured() -> bool:
     if GMAIL_APP_PASSWORD.lower() in _PLACEHOLDER_PASSWORDS:
         return False
     return True
+
+
+def get_email_provider() -> str:
+    """Return active provider: 'brevo' (preferred HTTPS API), 'smtp', or 'none'."""
+    if is_brevo_configured():
+        return "brevo"
+    if is_smtp_configured():
+        return "smtp"
+    return "none"
+
+
+def is_email_configured() -> bool:
+    """Return True if any outbound email provider (Brevo or Gmail SMTP) is ready."""
+    return get_email_provider() != "none"
+
+
+def get_active_sender_email() -> str:
+    """Return the active sender email address for masking in /api/config."""
+    if is_brevo_configured():
+        return BREVO_SENDER_EMAIL
+    if is_smtp_configured():
+        return GMAIL_SENDER_EMAIL
+    return ""
 
 
 def get_configured_test_email() -> str:
@@ -130,7 +172,13 @@ def mask_email(email: str) -> str:
 def sanitize_error_message(message: str) -> str:
     """Strip any accidental occurrence of credentials from error strings."""
     cleaned = str(message)
-    for secret in (_RAW_GMAIL_APP_PASSWORD, GMAIL_APP_PASSWORD, ADMIN_PASSWORD, AUTH_SECRET_KEY):
+    for secret in (
+        _RAW_GMAIL_APP_PASSWORD,
+        GMAIL_APP_PASSWORD,
+        BREVO_API_KEY,
+        ADMIN_PASSWORD,
+        AUTH_SECRET_KEY,
+    ):
         if secret:
             cleaned = cleaned.replace(secret, "[REDACTED]")
     return cleaned

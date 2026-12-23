@@ -13,11 +13,17 @@ export default function Header({
   testMode,
   onToggleMode,
   smtpConfigured,
+  emailProvider,
   onRefresh,
   refreshing,
   adminUsername,
   onLogout,
 }) {
+  const providerLabel = !smtpConfigured
+    ? "Email Setup Needed"
+    : emailProvider === "brevo"
+    ? "Brevo HTTPS Ready"
+    : "Gmail SMTP Ready";
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur">
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-3.5 sm:px-6 lg:px-8">
@@ -47,8 +53,10 @@ export default function Header({
             }`}
             title={
               smtpConfigured
-                ? "Gmail SMTP credentials are configured securely on the backend"
-                : "Add GMAIL_SENDER_EMAIL and GMAIL_APP_PASSWORD to backend/.env"
+                ? emailProvider === "brevo"
+                  ? "Brevo HTTPS API is configured securely on the backend (port 443)"
+                  : "Gmail SMTP credentials are configured securely on the backend"
+                : "Add BREVO_API_KEY (recommended on Render) or Gmail SMTP credentials on the backend"
             }
           >
             <span
@@ -56,7 +64,7 @@ export default function Header({
                 smtpConfigured ? "bg-emerald-500" : "bg-amber-500"
               }`}
             />
-            {smtpConfigured ? "Gmail Ready" : "SMTP Setup Needed"}
+            {providerLabel}
           </span>
 
           <button

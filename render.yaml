@@ -16,6 +16,12 @@ services:
         value: "2"
       - key: MAX_EMAILS_PER_BATCH
         value: "100"
+      - key: BREVO_API_KEY
+        sync: false
+      - key: BREVO_SENDER_EMAIL
+        sync: false
+      - key: BREVO_SENDER_NAME
+        value: Team Aeora
       - key: GMAIL_SENDER_EMAIL
         sync: false
       - key: GMAIL_APP_PASSWORD

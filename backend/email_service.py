@@ -10,17 +10,22 @@ Safety guarantees:
 
 from datetime import datetime
 from email.message import EmailMessage
+import json
 import smtplib
 import socket
 import ssl
 import threading
 import time
 from typing import Any
+import urllib.error
+import urllib.request
 import uuid
 
 import config
 import database
 from excel_service import is_valid_email
+
+BREVO_API_URL = "https://api.brevo.com/v3/smtp/email"
 
 # In-memory job tracker for live progress polling from the dashboard UI.
 _jobs_lock = threading.Lock()
@@ -81,6 +86,123 @@ def _open_smtp_connection() -> smtplib.SMTP_SSL:
     return server
 
 
+def _format_outgoing_content(
+    subject: str,
+    body: str,
+    test_mode: bool,
+    intended_name: str,
+    intended_role: str,
+) -> tuple[str, str]:
+    """Apply clear [TEST] prefix and notice banner when in Test Mode."""
+    if not test_mode:
+        return subject, body
+
+    test_subject = f"[TEST] {subject}"
+    banner = (
+        "*** TEST MODE EMAIL - AEORA EMAIL MANAGEMENT DASHBOARD ***\n"
+        f"Intended Recipient : {intended_name}\n"
+        f"Recipient Role     : {intended_role}\n"
+        "No email was sent to the actual recipient.\n"
+        "----------------------------------------------------------\n\n"
+    )
+    return test_subject, banner + body
+
+
+def _send_via_brevo(
+    target_email: str,
+    subject: str,
+    body: str,
+    test_mode: bool,
+    intended_name: str,
+    intended_role: str,
+) -> tuple[bool, str, bool]:
+    """Send ONE individual email through Brevo's HTTPS REST API (port 443).
+
+    Returns (success, error_message, is_fatal_error).
+    Never exposes BREVO_API_KEY and never auto-retries after ambiguous errors.
+    """
+    final_subject, final_body = _format_outgoing_content(
+        subject=subject,
+        body=body,
+        test_mode=test_mode,
+        intended_name=intended_name,
+        intended_role=intended_role,
+    )
+
+    payload = {
+        "sender": {
+            "name": config.BREVO_SENDER_NAME,
+            "email": config.BREVO_SENDER_EMAIL,
+        },
+        "to": [{"email": target_email}],
+        "subject": final_subject,
+        "textContent": final_body,
+    }
+
+    req = urllib.request.Request(
+        BREVO_API_URL,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "api-key": config.BREVO_API_KEY,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+        method="POST",
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            if 200 <= resp.status < 300:
+                return True, "", False
+            return False, f"Brevo API returned HTTP {resp.status}.", False
+    except urllib.error.HTTPError as exc:
+        raw_body = ""
+        try:
+            raw_body = exc.read().decode("utf-8", errors="ignore")
+        except Exception:
+            pass
+
+        detail = raw_body
+        try:
+            parsed = json.loads(raw_body)
+            detail = parsed.get("message") or parsed.get("code") or raw_body
+        except Exception:
+            pass
+
+        safe_detail = config.sanitize_error_message(detail[:300])
+
+        if exc.code == 401:
+            return (
+                False,
+                "Brevo authentication failed (HTTP 401). Please check BREVO_API_KEY in Render.",
+                True,
+            )
+        if exc.code == 429:
+            return (
+                False,
+                "Brevo daily/rate limit reached (HTTP 429). Stopped safely.",
+                True,
+            )
+        if exc.code == 400:
+            return (
+                False,
+                f"Brevo rejected the request: {safe_detail} "
+                "(Verify your sender email in Brevo > Senders & IP.)",
+                False,
+            )
+        return False, f"Brevo API error (HTTP {exc.code}): {safe_detail}", False
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        return (
+            False,
+            config.sanitize_error_message(
+                f"Network error contacting Brevo HTTPS API (not auto-retried): {exc}"
+            ),
+            False,
+        )
+    except Exception as exc:
+        return False, config.sanitize_error_message(f"Unexpected Brevo error: {exc}"), False
+
+
 def get_job_status(job_id: str) -> dict[str, Any] | None:
     with _jobs_lock:
         job = _jobs.get(job_id)
@@ -101,7 +223,7 @@ def _update_job(job_id: str, **updates: Any) -> None:
             _jobs[job_id].update(updates)
 
 
-def _run_send_job(
+def _run_brevo_send_job(
     job_id: str,
     recipients: list[dict[str, Any]],
     subject_tpl: str,
@@ -118,14 +240,142 @@ def _run_send_job(
     fatal_error = ""
     total = len(recipients)
 
+    try:
+        for index, rec in enumerate(recipients, start=1):
+            name = rec["name"]
+            intended_email = rec["email"]
+            role = rec["role"]
+            target_email = test_recipient_email if test_mode else intended_email
+
+            personalized_subject = render_template_text(subject_tpl, name, role)
+            personalized_body = render_template_text(body_tpl, name, role)
+            log_subject = (
+                f"[TEST] {personalized_subject}" if test_mode else personalized_subject
+            )
+
+            _update_job(job_id, current_recipient=name, processed=index - 1)
+
+            if not is_valid_email(target_email):
+                database.add_email_log(
+                    recipient_name=name,
+                    recipient_email=intended_email,
+                    recipient_role=role,
+                    subject=log_subject,
+                    status="Skipped",
+                    error_message="Invalid recipient email address",
+                    test_mode=test_mode,
+                    delivered_to=target_email if test_mode else "",
+                )
+                skipped += 1
+                _update_job(job_id, processed=index, sent=sent, failed=failed, skipped=skipped)
+                continue
+
+            ok, err, is_fatal = _send_via_brevo(
+                target_email=target_email,
+                subject=personalized_subject,
+                body=personalized_body,
+                test_mode=test_mode,
+                intended_name=name,
+                intended_role=role,
+            )
+
+            if ok:
+                status = "Test Sent" if test_mode else "Sent"
+                database.add_email_log(
+                    recipient_name=name,
+                    recipient_email=intended_email,
+                    recipient_role=role,
+                    subject=log_subject,
+                    status=status,
+                    error_message="",
+                    test_mode=test_mode,
+                    delivered_to=target_email if test_mode else "",
+                )
+                if not test_mode:
+                    database.set_recipient_status(rec["id"], "Sent", mark_sent_time=True)
+                sent += 1
+            else:
+                database.add_email_log(
+                    recipient_name=name,
+                    recipient_email=intended_email,
+                    recipient_role=role,
+                    subject=log_subject,
+                    status="Failed",
+                    error_message=err,
+                    test_mode=test_mode,
+                    delivered_to=target_email if test_mode else "",
+                )
+                if not test_mode:
+                    database.set_recipient_status(rec["id"], "Failed")
+                failed += 1
+                if is_fatal:
+                    fatal_error = err
+                    _update_job(
+                        job_id, processed=index, sent=sent, failed=failed, skipped=skipped
+                    )
+                    break
+
+            _update_job(job_id, processed=index, sent=sent, failed=failed, skipped=skipped)
+
+            if index < total and delay_seconds > 0:
+                time.sleep(delay_seconds)
+    finally:
+        with _jobs_lock:
+            if _active_job_id == job_id:
+                _active_job_id = None
+
+    final_state = "failed" if fatal_error else "completed"
+    _update_job(
+        job_id,
+        state=final_state,
+        current_recipient="",
+        sent=sent,
+        failed=failed,
+        skipped=skipped,
+        error=fatal_error,
+        finished_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    )
+
+
+def _run_send_job(
+    job_id: str,
+    recipients: list[dict[str, Any]],
+    subject_tpl: str,
+    body_tpl: str,
+    test_mode: bool,
+    test_recipient_email: str,
+    delay_seconds: float,
+) -> None:
+    global _active_job_id
+
+    # Prefer Brevo HTTPS API (port 443) when configured so Render Free tier works.
+    if config.is_brevo_configured():
+        _run_brevo_send_job(
+            job_id=job_id,
+            recipients=recipients,
+            subject_tpl=subject_tpl,
+            body_tpl=body_tpl,
+            test_mode=test_mode,
+            test_recipient_email=test_recipient_email,
+            delay_seconds=delay_seconds,
+        )
+        return
+
+    sent = 0
+    failed = 0
+    skipped = 0
+    fatal_error = ""
+    total = len(recipients)
+
     if not config.is_smtp_configured():
         _update_job(
             job_id,
             state="failed",
             finished_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             error=(
-                "Gmail SMTP credentials are not configured on the backend. "
-                "Please set GMAIL_SENDER_EMAIL and GMAIL_APP_PASSWORD in backend/.env."
+                "No email provider is configured on the backend. "
+                "Add BREVO_API_KEY (recommended for Render Free tier) or "
+                "GMAIL_SENDER_EMAIL + GMAIL_APP_PASSWORD in backend/.env."
             ),
         )
         with _jobs_lock:

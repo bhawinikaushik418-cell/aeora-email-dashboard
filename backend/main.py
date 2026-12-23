@@ -111,13 +111,15 @@ def admin_logout() -> dict[str, str]:
 def get_safe_config() -> dict[str, Any]:
     """Return ONLY non-secret runtime metadata for the dashboard UI."""
     test_email = config.get_configured_test_email()
+    provider = config.get_email_provider()
+    active_sender = config.get_active_sender_email()
     return {
         "test_mode_default": config.TEST_MODE_DEFAULT,
-        "smtp_configured": config.is_smtp_configured(),
+        "smtp_configured": config.is_email_configured(),
+        "email_configured": config.is_email_configured(),
+        "email_provider": provider,
         "sender_email_masked": (
-            config.mask_email(config.GMAIL_SENDER_EMAIL)
-            if config.is_smtp_configured()
-            else ""
+            config.mask_email(active_sender) if active_sender else ""
         ),
         "test_recipient_configured": bool(test_email),
         "test_recipient_masked": config.mask_email(test_email) if test_email else "",
@@ -346,7 +348,8 @@ def preview_send(payload: SendPreviewRequest) -> dict[str, Any]:
             f"[TEST] {rendered_subject}" if payload.test_mode else rendered_subject
         ),
         "delay_seconds": config.EMAIL_DELAY_SECONDS,
-        "smtp_configured": config.is_smtp_configured(),
+        "smtp_configured": config.is_email_configured(),
+        "email_provider": config.get_email_provider(),
         "test_recipient_email_masked": (
             config.mask_email(resolved_test_email)
             if resolved_test_email and excel_service.is_valid_email(resolved_test_email)
@@ -378,12 +381,12 @@ def start_send(payload: SendStartRequest) -> dict[str, Any]:
                 detail="Please type SEND in capital letters to confirm live sending.",
             )
 
-    if not config.is_smtp_configured():
+    if not config.is_email_configured():
         raise HTTPException(
             status_code=400,
             detail=(
-                "Gmail SMTP credentials are not configured yet. "
-                "Add GMAIL_SENDER_EMAIL and GMAIL_APP_PASSWORD in backend/.env."
+                "No email provider is configured yet. Add BREVO_API_KEY (recommended "
+                "for Render Free tier) or GMAIL_SENDER_EMAIL + GMAIL_APP_PASSWORD."
             ),
         )
 

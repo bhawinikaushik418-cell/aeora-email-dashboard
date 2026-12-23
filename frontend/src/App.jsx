@@ -364,6 +364,7 @@ export default function App() {
         testMode={testMode}
         onToggleMode={handleToggleMode}
         smtpConfigured={Boolean(config?.smtp_configured)}
+        emailProvider={config?.email_provider || "none"}
         onRefresh={handleRefreshAll}
         refreshing={refreshing}
         adminUsername={adminUsername}
