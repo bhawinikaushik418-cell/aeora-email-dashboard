@@ -4,15 +4,17 @@ from contextlib import asynccontextmanager
 import sqlite3
 from typing import Any
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
+import auth
 import config
 import database
 import email_service
 import excel_service
 from schemas import (
+    LoginRequest,
     RecipientCreate,
     RecipientUpdate,
     SendPreviewRequest,
@@ -56,7 +58,56 @@ def health_check() -> dict[str, str]:
     return {"status": "ok", "service": "aeora-email-dashboard"}
 
 
-@app.get("/api/config")
+# ======================================================================
+# AUTHENTICATION (Admin Login protecting all private endpoints)
+# ======================================================================
+@app.get("/api/auth/status")
+def get_auth_status(
+    admin: dict[str, Any] | None = Depends(auth.get_optional_admin),
+) -> dict[str, Any]:
+    return {
+        "configured": auth.is_auth_configured(),
+        "authenticated": admin is not None,
+        "username": admin.get("sub") if admin else None,
+    }
+
+
+@app.post("/api/auth/login")
+def admin_login(payload: LoginRequest, request: Request) -> dict[str, Any]:
+    if not auth.is_auth_configured():
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Admin login is not configured on the backend yet. "
+                "Set ADMIN_PASSWORD in Render Environment Variables (or backend/.env)."
+            ),
+        )
+
+    auth.check_rate_limit(request)
+
+    if not auth.verify_credentials(payload.username, payload.password):
+        auth.record_failed_attempt(request)
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid username or password.",
+        )
+
+    auth.clear_failed_attempts(request)
+    token, expires_in = auth.create_access_token(config.ADMIN_USERNAME)
+    return {
+        "token": token,
+        "username": config.ADMIN_USERNAME,
+        "expires_in": expires_in,
+        "message": "Signed in successfully.",
+    }
+
+
+@app.post("/api/auth/logout")
+def admin_logout() -> dict[str, str]:
+    return {"message": "Signed out successfully."}
+
+
+@app.get("/api/config", dependencies=[Depends(auth.require_admin)])
 def get_safe_config() -> dict[str, Any]:
     """Return ONLY non-secret runtime metadata for the dashboard UI."""
     test_email = config.get_configured_test_email()
@@ -76,7 +127,7 @@ def get_safe_config() -> dict[str, Any]:
     }
 
 
-@app.get("/api/stats")
+@app.get("/api/stats", dependencies=[Depends(auth.require_admin)])
 def get_stats() -> dict[str, Any]:
     return database.get_dashboard_stats()
 
@@ -84,7 +135,7 @@ def get_stats() -> dict[str, Any]:
 # ======================================================================
 # RECIPIENTS
 # ======================================================================
-@app.get("/api/recipients")
+@app.get("/api/recipients", dependencies=[Depends(auth.require_admin)])
 def list_recipients(
     search: str = Query(default=""),
     role: str = Query(default=""),
@@ -94,7 +145,7 @@ def list_recipients(
     return {"recipients": items, "count": len(items)}
 
 
-@app.post("/api/recipients", status_code=201)
+@app.post("/api/recipients", status_code=201, dependencies=[Depends(auth.require_admin)])
 def create_recipient(payload: RecipientCreate) -> dict[str, Any]:
     name = payload.name.strip()
     email = payload.email.strip().lower()
@@ -119,7 +170,7 @@ def create_recipient(payload: RecipientCreate) -> dict[str, Any]:
     return {"recipient": created, "message": "Recipient added successfully."}
 
 
-@app.put("/api/recipients/{recipient_id}")
+@app.put("/api/recipients/{recipient_id}", dependencies=[Depends(auth.require_admin)])
 def update_recipient(recipient_id: int, payload: RecipientUpdate) -> dict[str, Any]:
     name = payload.name.strip()
     email = payload.email.strip().lower()
@@ -150,7 +201,7 @@ def update_recipient(recipient_id: int, payload: RecipientUpdate) -> dict[str, A
     return {"recipient": updated, "message": "Recipient updated successfully."}
 
 
-@app.delete("/api/recipients/{recipient_id}")
+@app.delete("/api/recipients/{recipient_id}", dependencies=[Depends(auth.require_admin)])
 def delete_recipient(recipient_id: int) -> dict[str, Any]:
     deleted = database.delete_recipient(recipient_id)
     if not deleted:
@@ -158,7 +209,7 @@ def delete_recipient(recipient_id: int) -> dict[str, Any]:
     return {"message": "Recipient deleted successfully."}
 
 
-@app.get("/api/recipients/sample-excel")
+@app.get("/api/recipients/sample-excel", dependencies=[Depends(auth.require_admin)])
 def download_sample_excel() -> FileResponse:
     if not config.SAMPLE_EXCEL_PATH.exists():
         excel_service.generate_sample_excel(config.SAMPLE_EXCEL_PATH)
@@ -169,7 +220,7 @@ def download_sample_excel() -> FileResponse:
     )
 
 
-@app.post("/api/recipients/upload")
+@app.post("/api/recipients/upload", dependencies=[Depends(auth.require_admin)])
 async def upload_recipients_file(file: UploadFile = File(...)) -> dict[str, Any]:
     if not file.filename:
         raise HTTPException(status_code=400, detail="No file was selected.")
@@ -226,12 +277,12 @@ async def upload_recipients_file(file: UploadFile = File(...)) -> dict[str, Any]
 # ======================================================================
 # EMAIL TEMPLATE
 # ======================================================================
-@app.get("/api/template")
+@app.get("/api/template", dependencies=[Depends(auth.require_admin)])
 def get_email_template() -> dict[str, Any]:
     return {"template": database.get_template()}
 
 
-@app.put("/api/template")
+@app.put("/api/template", dependencies=[Depends(auth.require_admin)])
 def save_email_template(payload: TemplateUpdate) -> dict[str, Any]:
     subject = payload.subject.strip()
     body = payload.body.strip()
@@ -267,7 +318,7 @@ def _resolve_test_email(override_email: str | None) -> str:
     return candidate
 
 
-@app.post("/api/send/preview")
+@app.post("/api/send/preview", dependencies=[Depends(auth.require_admin)])
 def preview_send(payload: SendPreviewRequest) -> dict[str, Any]:
     template = database.get_template()
     targets, skipped_already_sent = _resolve_target_recipients(
@@ -311,7 +362,7 @@ def preview_send(payload: SendPreviewRequest) -> dict[str, Any]:
     }
 
 
-@app.post("/api/send")
+@app.post("/api/send", dependencies=[Depends(auth.require_admin)])
 def start_send(payload: SendStartRequest) -> dict[str, Any]:
     if not payload.confirmed:
         raise HTTPException(
@@ -405,12 +456,12 @@ def start_send(payload: SendStartRequest) -> dict[str, Any]:
     }
 
 
-@app.get("/api/send/active")
+@app.get("/api/send/active", dependencies=[Depends(auth.require_admin)])
 def get_active_send_job() -> dict[str, Any]:
     return {"job": email_service.get_active_job()}
 
 
-@app.get("/api/send/status/{job_id}")
+@app.get("/api/send/status/{job_id}", dependencies=[Depends(auth.require_admin)])
 def get_send_status(job_id: str) -> dict[str, Any]:
     job = email_service.get_job_status(job_id)
     if not job:
@@ -421,7 +472,7 @@ def get_send_status(job_id: str) -> dict[str, Any]:
 # ======================================================================
 # EMAIL LOGS
 # ======================================================================
-@app.get("/api/logs")
+@app.get("/api/logs", dependencies=[Depends(auth.require_admin)])
 def get_logs(
     mode: str = Query(default="production", pattern="^(production|test)$"),
     status: str = Query(default=""),
@@ -438,7 +489,7 @@ def get_logs(
     return {"mode": mode, "logs": rows, "count": len(rows)}
 
 
-@app.delete("/api/logs/test")
+@app.delete("/api/logs/test", dependencies=[Depends(auth.require_admin)])
 def clear_test_logs() -> dict[str, Any]:
     removed = database.clear_test_logs()
     return {"removed": removed, "message": f"Cleared {removed} test log record(s)."}

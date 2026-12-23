@@ -5,18 +5,50 @@
 const RAW_BASE = import.meta.env.VITE_API_BASE_URL || "";
 export const API_BASE = RAW_BASE.replace(/\/+$/, "");
 
+const TOKEN_STORAGE_KEY = "aeora_admin_token";
+let unauthorizedHandler = null;
+
+export function setUnauthorizedHandler(fn) {
+  unauthorizedHandler = fn;
+}
+
+export function getAuthToken() {
+  try {
+    return sessionStorage.getItem(TOKEN_STORAGE_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+export function setAuthToken(token) {
+  try {
+    if (token) {
+      sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
+    } else {
+      sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors (private browsing restrictions).
+  }
+}
+
 async function request(path, options = {}) {
   const url = `${API_BASE}${path}`;
   const isFormData = options.body instanceof FormData;
+  const token = getAuthToken();
 
-  const headers = isFormData
-    ? options.headers || {}
-    : {
-        "Content-Type": "application/json",
-        ...(options.headers || {}),
-      };
+  const headers = {
+    ...(isFormData ? {} : { "Content-Type": "application/json" }),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(options.headers || {}),
+  };
 
   const response = await fetch(url, { ...options, headers });
+
+  if (response.status === 401 && !options.skipAuthRedirect) {
+    setAuthToken("");
+    unauthorizedHandler?.();
+  }
 
   let data = null;
   const contentType = response.headers.get("content-type") || "";
@@ -28,13 +60,29 @@ async function request(path, options = {}) {
     const message =
       (data && (data.detail || data.message)) ||
       `Request failed (${response.status})`;
-    throw new Error(message);
+    const err = new Error(message);
+    err.status = response.status;
+    throw err;
   }
 
   return data;
 }
 
 export const api = {
+  // Authentication
+  getAuthStatus: () => request("/api/auth/status", { skipAuthRedirect: true }),
+  login: (username, password) =>
+    request("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ username, password }),
+      skipAuthRedirect: true,
+    }),
+  logout: () =>
+    request("/api/auth/logout", {
+      method: "POST",
+      skipAuthRedirect: true,
+    }).catch(() => {}),
+
   getConfig: () => request("/api/config"),
   getStats: () => request("/api/stats"),
 
@@ -69,7 +117,27 @@ export const api = {
       body: formData,
     });
   },
-  sampleExcelUrl: `${API_BASE}/api/recipients/sample-excel`,
+  downloadSampleExcel: async () => {
+    const token = getAuthToken();
+    const response = await fetch(`${API_BASE}/api/recipients/sample-excel`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (response.status === 401) {
+      setAuthToken("");
+      unauthorizedHandler?.();
+      throw new Error("Please sign in again to download the sample file.");
+    }
+    if (!response.ok) {
+      throw new Error("Could not download sample Excel file.");
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "aeora_sample_recipients.xlsx";
+    link.click();
+    URL.revokeObjectURL(url);
+  },
 
   // Template
   getTemplate: () => request("/api/template"),

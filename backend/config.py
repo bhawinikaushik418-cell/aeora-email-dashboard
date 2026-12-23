@@ -7,6 +7,7 @@ in API responses or printed to logs.
 
 from pathlib import Path
 import os
+import secrets
 
 from dotenv import load_dotenv
 
@@ -47,6 +48,16 @@ _RAW_GMAIL_APP_PASSWORD: str = os.getenv("GMAIL_APP_PASSWORD", "").strip()
 GMAIL_APP_PASSWORD: str = _RAW_GMAIL_APP_PASSWORD.replace(" ", "")
 TEST_RECIPIENT_EMAIL: str = os.getenv("TEST_RECIPIENT_EMAIL", "").strip()
 
+# Admin Dashboard Authentication (never expose to frontend or logs)
+ADMIN_USERNAME: str = os.getenv("ADMIN_USERNAME", "admin").strip() or "admin"
+ADMIN_PASSWORD: str = os.getenv("ADMIN_PASSWORD", "")
+AUTH_SECRET_KEY: str = (
+    os.getenv("AUTH_SECRET_KEY", "").strip() or secrets.token_urlsafe(32)
+)
+AUTH_TOKEN_TTL_HOURS: float = _parse_float(
+    os.getenv("AUTH_TOKEN_TTL_HOURS"), default=12.0, minimum=0.25
+)
+
 # Safety defaults
 TEST_MODE_DEFAULT: bool = _parse_bool(os.getenv("TEST_MODE"), default=True)
 EMAIL_DELAY_SECONDS: float = _parse_float(os.getenv("EMAIL_DELAY_SECONDS"), default=2.0, minimum=0.0)
@@ -80,6 +91,14 @@ _PLACEHOLDER_PASSWORDS = {"", "your_16_char_app_password", "your_16_character_ap
 _PLACEHOLDER_TEST_EMAILS = {"", "test_recipient@example.com", "sister_email@example.com"}
 
 
+_PLACEHOLDER_ADMIN_PASSWORDS = {"", "change_me_to_a_strong_password", "your_admin_password"}
+
+
+def is_admin_auth_configured() -> bool:
+    """Return True if a non-placeholder ADMIN_PASSWORD is configured."""
+    return ADMIN_PASSWORD.strip().lower() not in _PLACEHOLDER_ADMIN_PASSWORDS
+
+
 def is_smtp_configured() -> bool:
     """Return True if Gmail sender email and app password look configured."""
     if GMAIL_SENDER_EMAIL.lower() in _PLACEHOLDER_EMAILS:
@@ -111,7 +130,7 @@ def mask_email(email: str) -> str:
 def sanitize_error_message(message: str) -> str:
     """Strip any accidental occurrence of credentials from error strings."""
     cleaned = str(message)
-    for secret in (_RAW_GMAIL_APP_PASSWORD, GMAIL_APP_PASSWORD):
+    for secret in (_RAW_GMAIL_APP_PASSWORD, GMAIL_APP_PASSWORD, ADMIN_PASSWORD, AUTH_SECRET_KEY):
         if secret:
             cleaned = cleaned.replace(secret, "[REDACTED]")
     return cleaned

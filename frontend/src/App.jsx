@@ -1,15 +1,22 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ShieldAlert, X, AlertCircle } from "lucide-react";
-import { api } from "./api";
+import { ShieldAlert, X, AlertCircle, Loader2 } from "lucide-react";
+import { api, setAuthToken, setUnauthorizedHandler } from "./api";
 import Header from "./components/Header";
 import StatsCards from "./components/StatsCards";
 import RecipientSection from "./components/RecipientSection";
 import TemplateSection from "./components/TemplateSection";
 import SendSection from "./components/SendSection";
 import LogsSection from "./components/LogsSection";
+import LoginScreen from "./components/LoginScreen";
 import ToastContainer from "./components/Toast";
 
 export default function App() {
+  // Authentication state
+  const [authChecking, setAuthChecking] = useState(true);
+  const [authConfigured, setAuthConfigured] = useState(null);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [adminUsername, setAdminUsername] = useState("");
+
   const [config, setConfig] = useState(null);
   const [stats, setStats] = useState(null);
   const [testMode, setTestMode] = useState(true);
@@ -108,9 +115,66 @@ export default function App() {
     }
   }, [logMode, logStatus, logSearch]);
 
-  // Initial load
+  const clearPrivateState = useCallback(() => {
+    setConfig(null);
+    setStats(null);
+    setRecipients([]);
+    setAllRecipientsForPreview([]);
+    setLogs([]);
+    setTemplateSubject("");
+    setTemplateBody("");
+    setSavedSubject("");
+    setSavedBody("");
+    setActiveJob(null);
+    setIsAuthenticated(false);
+    setAdminUsername("");
+  }, []);
+
+  // Register global 401 handler so expired tokens return to Sign In immediately
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      clearPrivateState();
+      notify("Your session expired. Please sign in again.", "info");
+    });
+    return () => setUnauthorizedHandler(null);
+  }, [clearPrivateState, notify]);
+
+  // Step 1: check auth status on boot (no private data requested until signed in)
   useEffect(() => {
     let mounted = true;
+    (async () => {
+      try {
+        const status = await api.getAuthStatus();
+        if (!mounted) return;
+        setAuthConfigured(Boolean(status.configured));
+        if (status.authenticated) {
+          setIsAuthenticated(true);
+          setAdminUsername(status.username || "admin");
+        } else {
+          setAuthToken("");
+          setIsAuthenticated(false);
+        }
+        setBackendError("");
+      } catch (err) {
+        if (mounted) {
+          setBackendError(
+            `Cannot reach the Aeora backend API (${err.message}). Wait ~30 seconds if Render is waking up, then refresh.`
+          );
+        }
+      } finally {
+        if (mounted) setAuthChecking(false);
+      }
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  // Step 2: load dashboard data only AFTER authentication
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let mounted = true;
+    setLoadingStats(true);
     (async () => {
       try {
         const cfg = await fetchStatsAndConfig();
@@ -121,9 +185,9 @@ export default function App() {
           setActiveJob(active.job);
         }
       } catch (err) {
-        if (mounted) {
+        if (mounted && err.status !== 401) {
           setBackendError(
-            `Cannot reach the Aeora backend API (${err.message}). Make sure the FastAPI server is running on port 8000 (or check VITE_API_BASE_URL).`
+            `Cannot reach the Aeora backend API (${err.message}). Make sure the FastAPI server is running.`
           );
         }
       } finally {
@@ -133,17 +197,35 @@ export default function App() {
     return () => {
       mounted = false;
     };
-  }, [fetchStatsAndConfig, fetchTemplate]);
+  }, [isAuthenticated, fetchStatsAndConfig, fetchTemplate]);
 
-  // Reload recipients when filters change
+  // Reload recipients when filters change (only when authenticated)
   useEffect(() => {
+    if (!isAuthenticated) return;
     fetchRecipients().catch(() => {});
-  }, [fetchRecipients]);
+  }, [isAuthenticated, fetchRecipients]);
 
-  // Reload logs when filters/mode change
+  // Reload logs when filters/mode change (only when authenticated)
   useEffect(() => {
+    if (!isAuthenticated) return;
     fetchLogs().catch(() => {});
-  }, [fetchLogs]);
+  }, [isAuthenticated, fetchLogs]);
+
+  const handleLogin = async (username, password) => {
+    const res = await api.login(username, password);
+    setAuthToken(res.token);
+    setAdminUsername(res.username || username);
+    setBackendError("");
+    setIsAuthenticated(true);
+    notify("Signed in to Aeora Admin Dashboard.", "success");
+  };
+
+  const handleLogout = async () => {
+    await api.logout();
+    setAuthToken("");
+    clearPrivateState();
+    notify("Signed out successfully.", "info");
+  };
 
   // Poll active background send job until finished
   useEffect(() => {
@@ -252,6 +334,30 @@ export default function App() {
     }
   };
 
+  if (authChecking) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-sand">
+        <div className="flex flex-col items-center gap-3 text-slate-500">
+          <Loader2 className="h-7 w-7 animate-spin text-aeora-700" />
+          <p className="text-xs font-medium">Checking secure session...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return (
+      <>
+        <LoginScreen
+          onLogin={handleLogin}
+          authConfigured={authConfigured}
+          backendError={backendError}
+        />
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      </>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-sand">
       <Header
@@ -260,6 +366,8 @@ export default function App() {
         smtpConfigured={Boolean(config?.smtp_configured)}
         onRefresh={handleRefreshAll}
         refreshing={refreshing}
+        adminUsername={adminUsername}
+        onLogout={handleLogout}
       />
 
       <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 lg:px-8">

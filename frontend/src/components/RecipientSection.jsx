@@ -175,14 +175,20 @@ export default function RecipientSection({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
-          <a
-            href={api.sampleExcelUrl}
-            download
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                await api.downloadSampleExcel();
+              } catch (err) {
+                notify(err.message, "error");
+              }
+            }}
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
           >
             <Download className="h-3.5 w-3.5" />
             Sample Excel
-          </a>
+          </button>
           <button
             onClick={() => fileInputRef.current?.click()}
             disabled={uploading}
