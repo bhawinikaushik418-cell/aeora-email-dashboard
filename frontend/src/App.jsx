@@ -1,5 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Loader2, LogOut, CheckCircle2, AlertCircle, X, Upload, Leaf, Send } from "lucide-react";
+import {
+  Loader2,
+  LogOut,
+  CheckCircle2,
+  AlertCircle,
+  X,
+  Upload,
+  Leaf,
+  Send,
+  Mail,
+  Users,
+  Code2,
+  Eye,
+} from "lucide-react";
 import { api, setAuthToken, setUnauthorizedHandler } from "./api";
 import LoginScreen from "./components/LoginScreen";
 import ToastContainer from "./components/Toast";
@@ -35,6 +48,13 @@ function parseEmailsText(rawText) {
   return { valid, invalid, duplicates };
 }
 
+const ROLE_TILES = [
+  { key: "Client", label: "Clients" },
+  { key: "Therapist", label: "Therapists" },
+  { key: "Trainee", label: "Trainees" },
+  { key: "All", label: "All" },
+];
+
 export default function App() {
   // Authentication state
   const [authChecking, setAuthChecking] = useState(true);
@@ -55,7 +75,7 @@ export default function App() {
   const [activeJob, setActiveJob] = useState(null);
   const pollRef = useRef(null);
 
-  // Subtle role loader & Excel upload
+  // Role loader & Excel upload
   const fileInputRef = useRef(null);
   const [uploadingExcel, setUploadingExcel] = useState(false);
   const [loadingRole, setLoadingRole] = useState("");
@@ -225,7 +245,7 @@ export default function App() {
       notify(
         `Uploaded: ${res.added_count} added${
           res.skipped_count ? `, ${res.skipped_count} skipped` : ""
-        }. Click a group button to load emails.`,
+        }.`,
         "success"
       );
       await handleLoadRoleEmails(activeRoleChip || "All");
@@ -304,154 +324,97 @@ export default function App() {
       : 0;
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-[#EEF5F3] via-[#F4F8F7] to-[#E6F0EC] px-4 py-8 sm:px-6 lg:px-8">
-      <div className="w-full max-w-6xl overflow-hidden rounded-3xl border border-[#D5E4DF] bg-white shadow-[0_12px_38px_rgba(19,79,74,0.08)]">
-        <div className="h-1.5 w-full bg-gradient-to-r from-[#134F4A] via-[#2C7E75] to-[#63AEA4]" />
-        <div className="p-6 sm:p-8">
-        {/* Heading row */}
-        <div className="mb-6 flex items-center justify-between gap-4 border-b border-[#EBF2EF] pb-4">
+    <div className="min-h-screen bg-gradient-to-br from-[#EEF5F3] via-[#F6FAF9] to-[#E4EFEA]">
+      {/* Standalone Top Brand Bar */}
+      <header className="sticky top-0 z-20 border-b border-[#D5E4DF]/80 bg-white/85 backdrop-blur-md">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#EDF5F3] text-[#1B645D] ring-1 ring-[#CFE0DB]">
-              <Leaf className="h-5 w-5" />
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#1B645D] text-white shadow-sm">
+              <Leaf className="h-4.5 w-4.5" />
             </div>
             <div>
-              <h1 className="text-xl font-bold tracking-tight text-[#134F4A] sm:text-2xl">
+              <h1 className="text-base font-bold leading-tight tracking-tight text-[#134F4A] sm:text-lg">
                 Aeora Email Sender
               </h1>
-              <p className="text-xs text-slate-500">
-                Individual email delivery for Clients, Therapists &amp; Trainees
+              <p className="text-[11px] text-slate-500">
+                Simple individual email studio
               </p>
             </div>
           </div>
-          <button
-            onClick={handleLogout}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[#D5E4DF] bg-[#FAFDFC] px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-[#EDF5F3] hover:text-[#134F4A]"
-            title="Sign out"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            Logout
-          </button>
+
+          <div className="flex items-center gap-2.5">
+            <div className="hidden items-center gap-1.5 rounded-full border border-[#CFE0DB] bg-[#EDF5F3] px-3 py-1 text-xs font-medium text-[#134F4A] sm:flex">
+              <Mail className="h-3.5 w-3.5 text-[#1B645D]" />
+              <span className="max-w-[220px] truncate">{fromEmailDisplay}</span>
+            </div>
+            <button
+              onClick={handleLogout}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#D5E4DF] bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-[#EDF5F3] hover:text-[#134F4A]"
+              title="Sign out"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Logout</span>
+            </button>
+          </div>
         </div>
+      </header>
 
-        {/* Two-column layout matching reference */}
+      {/* Main Asymmetric Two-Card Workspace */}
+      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
+        {/* Progress banner (only visible while sending or just completed) */}
+        {activeJob && (
+          <div
+            className={`mb-5 rounded-2xl border px-4 py-3 shadow-sm ${
+              activeJob.state === "running"
+                ? "border-[#CBE4DF] bg-white text-[#134F4A]"
+                : activeJob.state === "failed"
+                ? "border-rose-200 bg-rose-50 text-rose-800"
+                : "border-emerald-200 bg-emerald-50 text-emerald-800"
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
+              <span className="flex items-center gap-2">
+                {activeJob.state === "running" ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-[#1B645D]" />
+                ) : activeJob.state === "failed" ? (
+                  <AlertCircle className="h-4 w-4 text-rose-600" />
+                ) : (
+                  <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                )}
+                {activeJob.state === "running"
+                  ? `Sending ${activeJob.processed + 1} of ${activeJob.total}: ${activeJob.current_recipient || "..."}`
+                  : activeJob.state === "failed"
+                  ? "Sending stopped with an error"
+                  : `Completed — ${activeJob.sent} sent, ${activeJob.failed} failed`}
+              </span>
+              <span>{progressPct}%</span>
+            </div>
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+              <div
+                className={`h-full rounded-full transition-all duration-300 ${
+                  activeJob.state === "failed"
+                    ? "bg-rose-500"
+                    : activeJob.state === "completed"
+                    ? "bg-emerald-500"
+                    : "bg-[#1B645D]"
+                }`}
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
+            {activeJob.error && (
+              <p className="mt-1.5 text-[11px]">{activeJob.error}</p>
+            )}
+          </div>
+        )}
+
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          {/* Left Column */}
-          <div className="flex flex-col gap-4 lg:col-span-5">
-            {/* From Email */}
-            <div>
-              <label
-                htmlFor="from-email"
-                className="mb-1.5 block text-xs font-semibold text-slate-700"
-              >
-                From Email
-              </label>
-              <input
-                id="from-email"
-                type="text"
-                readOnly
-                value={fromEmailDisplay}
-                className="w-full cursor-default rounded-xl border border-[#CFE0DB] bg-[#EDF5F3] px-3.5 py-2.5 text-sm font-medium text-[#134F4A] focus:outline-none"
-              />
-            </div>
-
-            {/* To Emails */}
-            <div className="flex flex-1 flex-col">
-              <div className="mb-1.5 flex items-center justify-between gap-2">
-                <label
-                  htmlFor="to-emails"
-                  className="text-xs font-semibold text-slate-700"
-                >
-                  To Emails (one email per line)
-                </label>
-                <span className="rounded-full bg-[#EDF5F3] px-2.5 py-0.5 text-[11px] font-semibold text-[#1B645D]">
-                  {parsed.valid.length}{" "}
-                  {parsed.valid.length === 1 ? "recipient" : "recipients"}
-                </span>
-              </div>
-
-              {/* Subtle group quick-fill chips + Excel upload */}
-              <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5">
-                <div className="flex flex-wrap items-center gap-1">
-                  {[
-                    { key: "Client", label: "Clients" },
-                    { key: "Therapist", label: "Therapists" },
-                    { key: "Trainee", label: "Trainees" },
-                    { key: "All", label: "All" },
-                  ].map((chip) => {
-                    const active = activeRoleChip === chip.key;
-                    const busy = loadingRole === chip.key;
-                    return (
-                      <button
-                        key={chip.key}
-                        type="button"
-                        onClick={() => handleLoadRoleEmails(chip.key)}
-                        disabled={Boolean(loadingRole)}
-                        className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
-                          active
-                            ? "bg-[#1B645D] text-white shadow-sm"
-                            : "bg-[#EDF5F3] text-[#28534E] hover:bg-[#DDECE7]"
-                        }`}
-                      >
-                        {busy && <Loader2 className="h-3 w-3 animate-spin" />}
-                        {chip.label}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={uploadingExcel}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[#CFE0DB] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1B645D] transition hover:bg-[#EDF5F3] disabled:opacity-60"
-                  title="Upload Excel (.xlsx) or CSV with Name, Email, Role columns"
-                >
-                  {uploadingExcel ? (
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                  ) : (
-                    <Upload className="h-3 w-3" />
-                  )}
-                  Excel
-                </button>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".xlsx,.xls,.csv"
-                  className="hidden"
-                  onChange={(e) => handleExcelUpload(e.target.files?.[0])}
-                />
-              </div>
-
-              <textarea
-                id="to-emails"
-                value={toEmailsText}
-                onChange={(e) => {
-                  setToEmailsText(e.target.value);
-                  setActiveRoleChip("");
-                }}
-                placeholder={"alice@example.com\nbob@example.com"}
-                className="min-h-[230px] w-full flex-1 resize-y rounded-xl border border-[#CFE0DB] bg-[#FAFDFC] px-3.5 py-3 text-sm leading-relaxed text-slate-800 placeholder:text-slate-400 focus:border-[#1B645D] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#CBE4DF]"
-              />
-              {(parsed.invalid.length > 0 || parsed.duplicates > 0) && (
-                <p className="mt-1.5 text-[11px] text-rose-600">
-                  {parsed.invalid.length > 0 && (
-                    <span>
-                      {parsed.invalid.length} invalid email(s) ignored
-                    </span>
-                  )}
-                  {parsed.invalid.length > 0 && parsed.duplicates > 0 && " · "}
-                  {parsed.duplicates > 0 && (
-                    <span>{parsed.duplicates} duplicate(s) removed</span>
-                  )}
-                </p>
-              )}
-            </div>
-
-            {/* Subject */}
-            <div>
+          {/* LEFT CARD (HERO): Composer — Subject + HTML Body + Preview + Send */}
+          <section className="flex flex-col overflow-hidden rounded-2xl border border-[#D5E4DF] bg-white shadow-[0_6px_24px_rgba(19,79,74,0.06)] lg:col-span-7">
+            {/* Subject row */}
+            <div className="border-b border-[#EBF2EF] px-5 py-4 sm:px-6">
               <label
                 htmlFor="email-subject"
-                className="mb-1.5 block text-xs font-semibold text-slate-700"
+                className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-slate-400"
               >
                 Subject
               </label>
@@ -460,136 +423,223 @@ export default function App() {
                 type="text"
                 value={subject}
                 onChange={(e) => setSubject(e.target.value)}
-                placeholder="Enter email subject"
-                className="w-full rounded-xl border border-[#CFE0DB] bg-[#FAFDFC] px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 focus:border-[#1B645D] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#CBE4DF]"
+                placeholder="Write a clear email subject..."
+                className="w-full bg-transparent text-base font-semibold text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:outline-none"
               />
             </div>
 
-            {/* Send button */}
-            <button
-              type="button"
-              onClick={handleSendClick}
-              disabled={isSending}
-              className="mt-1 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#1B645D] px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[#134F4A] disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {isSending ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Sending ({activeJob.processed}/{activeJob.total})...
-                </>
-              ) : (
-                <>
-                  <Send className="h-4 w-4" />
-                  Send Emails Individually
-                </>
-              )}
-            </button>
-
-            {/* Compact status bar when sending or just finished */}
-            {activeJob && (
-              <div
-                className={`rounded-xl border px-3.5 py-2.5 text-xs ${
-                  activeJob.state === "running"
-                    ? "border-[#CBE4DF] bg-[#EDF5F3] text-[#134F4A]"
-                    : activeJob.state === "failed"
-                    ? "border-rose-200 bg-rose-50 text-rose-800"
-                    : "border-emerald-200 bg-emerald-50 text-emerald-800"
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2 font-semibold">
-                  <span className="flex items-center gap-1.5">
-                    {activeJob.state === "running" ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : activeJob.state === "failed" ? (
-                      <AlertCircle className="h-3.5 w-3.5" />
-                    ) : (
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                    )}
-                    {activeJob.state === "running"
-                      ? `Sending to ${activeJob.current_recipient || "..."}`
-                      : activeJob.state === "failed"
-                      ? "Stopped with error"
-                      : `Sent ${activeJob.sent} · Failed ${activeJob.failed}`}
-                  </span>
-                  <span>{progressPct}%</span>
-                </div>
-                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/80">
-                  <div
-                    className={`h-full rounded-full transition-all duration-300 ${
-                      activeJob.state === "failed"
-                        ? "bg-rose-500"
-                        : activeJob.state === "completed"
-                        ? "bg-emerald-500"
-                        : "bg-[#1B645D]"
-                    }`}
-                    style={{ width: `${progressPct}%` }}
-                  />
-                </div>
-                {activeJob.error && (
-                  <p className="mt-1.5 text-[11px]">{activeJob.error}</p>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Right Column: Body (HTML supported) + HTML / Preview toggle */}
-          <div className="flex flex-col lg:col-span-7">
-            <div className="mb-1.5 flex items-center justify-between gap-2">
-              <label
-                htmlFor="email-body"
-                className="text-xs font-semibold text-slate-700"
-              >
-                Body (HTML supported)
-              </label>
-              <div className="inline-flex items-center gap-1 rounded-lg bg-[#EDF5F3] p-0.5">
+            {/* Body toolbar */}
+            <div className="flex items-center justify-between gap-3 border-b border-[#EBF2EF] bg-[#FAFDFC] px-5 py-2.5 sm:px-6">
+              <span className="text-xs font-semibold text-slate-600">
+                Email Body (HTML supported)
+              </span>
+              <div className="inline-flex rounded-lg border border-[#D5E4DF] bg-white p-0.5">
                 <button
                   type="button"
                   onClick={() => setBodyTab("html")}
-                  className={`rounded-md px-3 py-1 text-xs font-semibold transition ${
+                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition ${
                     bodyTab === "html"
                       ? "bg-[#1B645D] text-white shadow-sm"
-                      : "text-[#28534E] hover:text-[#134F4A]"
+                      : "text-slate-600 hover:text-[#134F4A]"
                   }`}
                 >
+                  <Code2 className="h-3.5 w-3.5" />
                   HTML
                 </button>
                 <button
                   type="button"
                   onClick={() => setBodyTab("preview")}
-                  className={`rounded-md px-3 py-1 text-xs font-semibold transition ${
+                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition ${
                     bodyTab === "preview"
                       ? "bg-[#1B645D] text-white shadow-sm"
-                      : "text-[#28534E] hover:text-[#134F4A]"
+                      : "text-slate-600 hover:text-[#134F4A]"
                   }`}
                 >
+                  <Eye className="h-3.5 w-3.5" />
                   Preview
                 </button>
               </div>
             </div>
 
-            {bodyTab === "html" ? (
-              <textarea
-                id="email-body"
-                value={body}
-                onChange={(e) => setBody(e.target.value)}
-                placeholder={"<h1>Hello!</h1>\n<p>Your HTML email body goes here.</p>"}
-                spellCheck={false}
-                className="min-h-[430px] w-full flex-1 resize-y rounded-xl border border-[#CFE0DB] bg-[#FAFDFC] px-4 py-3 font-mono text-[13px] leading-relaxed text-slate-700 placeholder:text-slate-400 focus:border-[#1B645D] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#CBE4DF]"
-              />
-            ) : (
-              <div className="min-h-[430px] w-full flex-1 overflow-hidden rounded-xl border border-[#CFE0DB] bg-white">
-                <iframe
-                  title="Email HTML Preview"
-                  sandbox=""
-                  srcDoc={body || "<p style='color:#94a3b8;font-family:sans-serif'>Nothing to preview yet.</p>"}
-                  className="h-full min-h-[430px] w-full border-0 bg-white"
+            {/* Editor / Preview canvas */}
+            <div className="flex-1 p-5 sm:p-6">
+              {bodyTab === "html" ? (
+                <textarea
+                  id="email-body"
+                  value={body}
+                  onChange={(e) => setBody(e.target.value)}
+                  placeholder={"<h1>Hello!</h1>\n<p>Your HTML email body goes here.</p>"}
+                  spellCheck={false}
+                  className="min-h-[340px] w-full resize-y rounded-xl border border-[#DCE8E4] bg-[#FAFDFC] p-4 font-mono text-[13px] leading-relaxed text-slate-700 placeholder:text-slate-400 focus:border-[#1B645D] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#CBE4DF]"
                 />
+              ) : (
+                <div className="min-h-[340px] overflow-hidden rounded-xl border border-[#DCE8E4] bg-white">
+                  <iframe
+                    title="Email HTML Preview"
+                    sandbox=""
+                    srcDoc={
+                      body ||
+                      "<p style='color:#94a3b8;font-family:sans-serif'>Nothing to preview yet.</p>"
+                    }
+                    className="h-full min-h-[340px] w-full border-0 bg-white"
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Composer Action Footer */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#EBF2EF] bg-[#FAFDFC] px-5 py-4 sm:px-6">
+              <p className="text-[11px] text-slate-500">
+                Each recipient gets a separate email · no CC or BCC
+              </p>
+              <button
+                type="button"
+                onClick={handleSendClick}
+                disabled={isSending}
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#1B645D] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#134F4A] disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {isSending ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Sending ({activeJob.processed}/{activeJob.total})...
+                  </>
+                ) : (
+                  <>
+                    <Send className="h-4 w-4" />
+                    Send Emails Individually
+                  </>
+                )}
+              </button>
+            </div>
+          </section>
+
+          {/* RIGHT CARD: Recipients Panel */}
+          <aside className="flex flex-col gap-4 rounded-2xl border border-[#D5E4DF] bg-white p-5 shadow-[0_6px_24px_rgba(19,79,74,0.06)] sm:p-6 lg:col-span-5">
+            <div className="flex items-center justify-between gap-2 border-b border-[#EBF2EF] pb-3.5">
+              <div className="flex items-center gap-2">
+                <Users className="h-4 w-4 text-[#1B645D]" />
+                <h2 className="text-sm font-bold text-[#134F4A]">
+                  Recipients
+                </h2>
               </div>
-            )}
-          </div>
+              <span className="rounded-full bg-[#1B645D] px-2.5 py-0.5 text-[11px] font-semibold text-white">
+                {parsed.valid.length}{" "}
+                {parsed.valid.length === 1 ? "recipient" : "recipients"}
+              </span>
+            </div>
+
+            {/* Mobile From Email display */}
+            <div className="sm:hidden">
+              <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                From Email
+              </label>
+              <div className="flex items-center gap-2 rounded-xl border border-[#CFE0DB] bg-[#EDF5F3] px-3 py-2 text-xs font-medium text-[#134F4A]">
+                <Mail className="h-3.5 w-3.5 shrink-0 text-[#1B645D]" />
+                <span className="truncate">{fromEmailDisplay}</span>
+              </div>
+            </div>
+
+            {/* Quick group 2x2 selector tiles */}
+            <div>
+              <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                Load Group
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                {ROLE_TILES.map((tile) => {
+                  const active = activeRoleChip === tile.key;
+                  const busy = loadingRole === tile.key;
+                  return (
+                    <button
+                      key={tile.key}
+                      type="button"
+                      onClick={() => handleLoadRoleEmails(tile.key)}
+                      disabled={Boolean(loadingRole)}
+                      className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                        active
+                          ? "border-[#1B645D] bg-[#1B645D] text-white shadow-sm"
+                          : "border-[#DCE8E4] bg-[#FAFDFC] text-[#1E4641] hover:border-[#1B645D]/40 hover:bg-[#EDF5F3]"
+                      }`}
+                    >
+                      {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      {tile.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Upload Excel / CSV button */}
+            <div>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={uploadingExcel}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-[#A7C8BE] bg-[#F4FAF8] px-3 py-2.5 text-xs font-semibold text-[#1B645D] transition hover:border-[#1B645D] hover:bg-[#E7F3EF] disabled:opacity-60"
+                title="Upload Excel (.xlsx) or CSV with Name, Email, Role columns"
+              >
+                {uploadingExcel ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Upload className="h-4 w-4" />
+                )}
+                {uploadingExcel ? "Importing Excel..." : "Upload Excel / CSV List"}
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                className="hidden"
+                onChange={(e) => handleExcelUpload(e.target.files?.[0])}
+              />
+            </div>
+
+            {/* To Emails textarea */}
+            <div className="flex flex-1 flex-col">
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <label
+                  htmlFor="to-emails"
+                  className="text-[11px] font-semibold uppercase tracking-wider text-slate-400"
+                >
+                  To Emails (one per line)
+                </label>
+                {toEmailsText.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setToEmailsText("");
+                      setActiveRoleChip("");
+                    }}
+                    className="text-[11px] font-medium text-slate-400 hover:text-rose-600"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              <textarea
+                id="to-emails"
+                value={toEmailsText}
+                onChange={(e) => {
+                  setToEmailsText(e.target.value);
+                  setActiveRoleChip("");
+                }}
+                placeholder={"alice@example.com\nbob@example.com"}
+                className="min-h-[210px] w-full flex-1 resize-y rounded-xl border border-[#DCE8E4] bg-[#FAFDFC] px-3.5 py-3 text-sm leading-relaxed text-slate-800 placeholder:text-slate-400 focus:border-[#1B645D] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#CBE4DF]"
+              />
+              {(parsed.invalid.length > 0 || parsed.duplicates > 0) && (
+                <p className="mt-1.5 text-[11px] text-rose-600">
+                  {parsed.invalid.length > 0 && (
+                    <span>{parsed.invalid.length} invalid email(s) ignored</span>
+                  )}
+                  {parsed.invalid.length > 0 && parsed.duplicates > 0 && " · "}
+                  {parsed.duplicates > 0 && (
+                    <span>{parsed.duplicates} duplicate(s) removed</span>
+                  )}
+                </p>
+              )}
+            </div>
+          </aside>
         </div>
-        </div>
-      </div>
+      </main>
 
       {/* Minimal Send Confirmation Modal */}
       {confirmOpen && (
