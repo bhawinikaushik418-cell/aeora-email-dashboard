@@ -43,3 +43,11 @@ class SendStartRequest(BaseModel):
     confirmation_text: Optional[str] = None
     test_recipient_email: Optional[str] = None
     delay_seconds: Optional[float] = Field(default=None, ge=0.0, le=30.0)
+
+
+class DirectSendRequest(BaseModel):
+    emails: list[str] = Field(..., min_length=1, max_length=500)
+    subject: str = Field(..., min_length=1, max_length=200)
+    body: str = Field(..., min_length=1, max_length=50000)
+    is_html: bool = True
+    delay_seconds: Optional[float] = Field(default=None, ge=0.0, le=30.0)

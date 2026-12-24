@@ -158,6 +158,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  sendDirect: (payload) =>
+    request("/api/send/direct", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   getActiveJob: () => request("/api/send/active"),
   getJobStatus: (jobId) => request(`/api/send/status/${jobId}`),
 

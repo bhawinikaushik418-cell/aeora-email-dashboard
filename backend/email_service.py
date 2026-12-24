@@ -10,7 +10,9 @@ Safety guarantees:
 
 from datetime import datetime
 from email.message import EmailMessage
+import html
 import json
+import re
 import smtplib
 import socket
 import ssl
@@ -108,6 +110,16 @@ def _format_outgoing_content(
     return test_subject, banner + body
 
 
+def _html_to_plain_text(html_body: str) -> str:
+    """Create a clean plain-text fallback for HTML emails."""
+    text = re.sub(r"(?i)<br\s*/?>", "\n", html_body)
+    text = re.sub(r"(?i)</(p|div|h[1-6]|li|tr)>", "\n", text)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = html.unescape(text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip() or html_body
+
+
 def _send_via_brevo(
     target_email: str,
     subject: str,
@@ -115,6 +127,7 @@ def _send_via_brevo(
     test_mode: bool,
     intended_name: str,
     intended_role: str,
+    is_html: bool = False,
 ) -> tuple[bool, str, bool]:
     """Send ONE individual email through Brevo's HTTPS REST API (port 443).
 
@@ -129,15 +142,19 @@ def _send_via_brevo(
         intended_role=intended_role,
     )
 
-    payload = {
+    payload: dict[str, Any] = {
         "sender": {
             "name": config.BREVO_SENDER_NAME,
             "email": config.BREVO_SENDER_EMAIL,
         },
         "to": [{"email": target_email}],
         "subject": final_subject,
-        "textContent": final_body,
     }
+    if is_html:
+        payload["htmlContent"] = final_body
+        payload["textContent"] = _html_to_plain_text(final_body)
+    else:
+        payload["textContent"] = final_body
 
     req = urllib.request.Request(
         BREVO_API_URL,
@@ -650,6 +667,233 @@ def start_send_job(
             test_recipient_email,
             delay_seconds,
         ),
+        daemon=True,
+    )
+    thread.start()
+    return dict(job)
+
+
+def _run_direct_send_job(
+    job_id: str,
+    emails: list[str],
+    subject: str,
+    body: str,
+    is_html: bool,
+    delay_seconds: float,
+) -> None:
+    """Send one individual HTML/text email per address typed in Aeora Email Sender."""
+    global _active_job_id
+
+    sent = 0
+    failed = 0
+    skipped = 0
+    fatal_error = ""
+    total = len(emails)
+    use_brevo = config.is_brevo_configured()
+    smtp_server = None
+
+    if not use_brevo and not config.is_smtp_configured():
+        _update_job(
+            job_id,
+            state="failed",
+            error=(
+                "No email provider is configured on the backend. "
+                "Add BREVO_API_KEY (recommended on Render) or Gmail SMTP credentials."
+            ),
+            finished_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        )
+        with _jobs_lock:
+            if _active_job_id == job_id:
+                _active_job_id = None
+        return
+
+    if not use_brevo:
+        try:
+            smtp_server = _open_smtp_connection()
+        except smtplib.SMTPAuthenticationError:
+            fatal_error = (
+                "Gmail authentication failed. Check GMAIL_SENDER_EMAIL and "
+                "GMAIL_APP_PASSWORD."
+            )
+            _update_job(
+                job_id,
+                state="failed",
+                error=fatal_error,
+                finished_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            )
+            with _jobs_lock:
+                if _active_job_id == job_id:
+                    _active_job_id = None
+            return
+        except Exception as exc:
+            fatal_error = config.sanitize_error_message(
+                f"Could not connect to Gmail SMTP: {exc}"
+            )
+            _update_job(
+                job_id,
+                state="failed",
+                error=fatal_error,
+                finished_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            )
+            with _jobs_lock:
+                if _active_job_id == job_id:
+                    _active_job_id = None
+            return
+
+    try:
+        for index, email in enumerate(emails, start=1):
+            _update_job(job_id, current_recipient=email, processed=index - 1)
+
+            if not is_valid_email(email):
+                database.add_email_log(
+                    recipient_name=email,
+                    recipient_email=email,
+                    recipient_role="Direct",
+                    subject=subject,
+                    status="Skipped",
+                    error_message="Invalid email address",
+                    test_mode=False,
+                )
+                skipped += 1
+                _update_job(job_id, processed=index, sent=sent, failed=failed, skipped=skipped)
+                continue
+
+            if use_brevo:
+                ok, err, is_fatal = _send_via_brevo(
+                    target_email=email,
+                    subject=subject,
+                    body=body,
+                    test_mode=False,
+                    intended_name=email,
+                    intended_role="Direct",
+                    is_html=is_html,
+                )
+                if ok:
+                    database.add_email_log(
+                        recipient_name=email,
+                        recipient_email=email,
+                        recipient_role="Direct",
+                        subject=subject,
+                        status="Sent",
+                        error_message="",
+                        test_mode=False,
+                    )
+                    sent += 1
+                else:
+                    database.add_email_log(
+                        recipient_name=email,
+                        recipient_email=email,
+                        recipient_role="Direct",
+                        subject=subject,
+                        status="Failed",
+                        error_message=err,
+                        test_mode=False,
+                    )
+                    failed += 1
+                    if is_fatal:
+                        fatal_error = err
+                        _update_job(
+                            job_id, processed=index, sent=sent, failed=failed, skipped=skipped
+                        )
+                        break
+            else:
+                msg = EmailMessage()
+                msg["From"] = config.GMAIL_SENDER_EMAIL
+                msg["To"] = email
+                msg["Subject"] = subject
+                if is_html:
+                    msg.set_content(_html_to_plain_text(body))
+                    msg.add_alternative(body, subtype="html")
+                else:
+                    msg.set_content(body)
+                try:
+                    smtp_server.send_message(msg)
+                    database.add_email_log(
+                        recipient_name=email,
+                        recipient_email=email,
+                        recipient_role="Direct",
+                        subject=subject,
+                        status="Sent",
+                        error_message="",
+                        test_mode=False,
+                    )
+                    sent += 1
+                except Exception as exc:
+                    err = config.sanitize_error_message(f"Delivery error: {exc}")
+                    database.add_email_log(
+                        recipient_name=email,
+                        recipient_email=email,
+                        recipient_role="Direct",
+                        subject=subject,
+                        status="Failed",
+                        error_message=err,
+                        test_mode=False,
+                    )
+                    failed += 1
+
+            _update_job(job_id, processed=index, sent=sent, failed=failed, skipped=skipped)
+
+            if index < total and delay_seconds > 0:
+                time.sleep(delay_seconds)
+    finally:
+        if smtp_server is not None:
+            try:
+                smtp_server.quit()
+            except Exception:
+                pass
+        with _jobs_lock:
+            if _active_job_id == job_id:
+                _active_job_id = None
+
+    final_state = "failed" if fatal_error else "completed"
+    _update_job(
+        job_id,
+        state=final_state,
+        current_recipient="",
+        sent=sent,
+        failed=failed,
+        skipped=skipped,
+        error=fatal_error,
+        finished_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    )
+
+
+def start_direct_send_job(
+    emails: list[str],
+    subject: str,
+    body: str,
+    is_html: bool = True,
+    delay_seconds: float = 1.0,
+) -> dict[str, Any]:
+    """Launch a background job sending individual emails to a direct list."""
+    global _active_job_id
+
+    with _jobs_lock:
+        if _active_job_id and _jobs.get(_active_job_id, {}).get("state") == "running":
+            raise RuntimeError("Another email sending job is already running.")
+
+        job_id = str(uuid.uuid4())[:8]
+        job = {
+            "job_id": job_id,
+            "state": "running",
+            "category": "Direct",
+            "test_mode": False,
+            "total": len(emails),
+            "processed": 0,
+            "sent": 0,
+            "failed": 0,
+            "skipped": 0,
+            "current_recipient": "",
+            "error": "",
+            "started_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "finished_at": "",
+        }
+        _jobs[job_id] = job
+        _active_job_id = job_id
+
+    thread = threading.Thread(
+        target=_run_direct_send_job,
+        args=(job_id, emails, subject, body, is_html, delay_seconds),
         daemon=True,
     )
     thread.start()

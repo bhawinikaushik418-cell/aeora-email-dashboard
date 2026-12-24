@@ -1,62 +1,64 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ShieldAlert, X, AlertCircle, Loader2 } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Loader2, LogOut, CheckCircle2, AlertCircle, X } from "lucide-react";
 import { api, setAuthToken, setUnauthorizedHandler } from "./api";
-import Header from "./components/Header";
-import StatsCards from "./components/StatsCards";
-import RecipientSection from "./components/RecipientSection";
-import TemplateSection from "./components/TemplateSection";
-import SendSection from "./components/SendSection";
-import LogsSection from "./components/LogsSection";
 import LoginScreen from "./components/LoginScreen";
 import ToastContainer from "./components/Toast";
+
+const EMAIL_RE = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
+
+const DEFAULT_HTML_BODY = `<h1>Hello!</h1>
+<p>Your HTML email body goes here.</p>`;
+
+function parseEmailsText(rawText) {
+  const lines = rawText.split(/\r?\n/);
+  const valid = [];
+  const invalid = [];
+  const seen = new Set();
+  let duplicates = 0;
+
+  for (const line of lines) {
+    const cleaned = line.trim();
+    if (!cleaned) continue;
+    if (!EMAIL_RE.test(cleaned)) {
+      invalid.push(cleaned);
+      continue;
+    }
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) {
+      duplicates += 1;
+      continue;
+    }
+    seen.add(key);
+    valid.push(cleaned);
+  }
+
+  return { valid, invalid, duplicates };
+}
 
 export default function App() {
   // Authentication state
   const [authChecking, setAuthChecking] = useState(true);
   const [authConfigured, setAuthConfigured] = useState(null);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const [adminUsername, setAdminUsername] = useState("");
+  const [backendError, setBackendError] = useState("");
 
+  // Email sender config & form state
   const [config, setConfig] = useState(null);
-  const [stats, setStats] = useState(null);
-  const [testMode, setTestMode] = useState(true);
-  const [liveModeModalOpen, setLiveModeModalOpen] = useState(false);
+  const [toEmailsText, setToEmailsText] = useState("");
+  const [subject, setSubject] = useState("");
+  const [body, setBody] = useState(DEFAULT_HTML_BODY);
+  const [bodyTab, setBodyTab] = useState("html"); // "html" | "preview"
 
-  // Recipients
-  const [recipients, setRecipients] = useState([]);
-  const [allRecipientsForPreview, setAllRecipientsForPreview] = useState([]);
-  const [loadingRecipients, setLoadingRecipients] = useState(true);
-  const [search, setSearch] = useState("");
-  const [roleFilter, setRoleFilter] = useState("All");
-  const [statusFilter, setStatusFilter] = useState("All");
-
-  // Template
-  const [templateSubject, setTemplateSubject] = useState("");
-  const [templateBody, setTemplateBody] = useState("");
-  const [savedSubject, setSavedSubject] = useState("");
-  const [savedBody, setSavedBody] = useState("");
-  const [templateUpdatedAt, setTemplateUpdatedAt] = useState("");
-  const [savingTemplate, setSavingTemplate] = useState(false);
-
-  // Sending job
+  // Sending & confirmation state
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [startingSend, setStartingSend] = useState(false);
   const [activeJob, setActiveJob] = useState(null);
   const pollRef = useRef(null);
 
-  // Logs
-  const [logMode, setLogMode] = useState("production");
-  const [logStatus, setLogStatus] = useState("All");
-  const [logSearch, setLogSearch] = useState("");
-  const [logs, setLogs] = useState([]);
-  const [loadingLogs, setLoadingLogs] = useState(true);
-
-  // Global status
-  const [loadingStats, setLoadingStats] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [backendError, setBackendError] = useState("");
   const [toasts, setToasts] = useState([]);
 
-  const templateDirty =
-    templateSubject !== savedSubject || templateBody !== savedBody;
+  const parsed = useMemo(() => parseEmailsText(toEmailsText), [toEmailsText]);
+  const isSending = activeJob && activeJob.state === "running";
 
   const notify = useCallback((message, type = "info") => {
     const id = `${Date.now()}-${Math.random()}`;
@@ -70,67 +72,12 @@ export default function App() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  const fetchStatsAndConfig = useCallback(async () => {
-    const [cfg, st] = await Promise.all([api.getConfig(), api.getStats()]);
-    setConfig(cfg);
-    setStats(st);
-    setBackendError("");
-    return cfg;
-  }, []);
-
-  const fetchRecipients = useCallback(async () => {
-    setLoadingRecipients(true);
-    try {
-      const [filteredRes, allRes] = await Promise.all([
-        api.listRecipients({ search, role: roleFilter, status: statusFilter }),
-        api.listRecipients(),
-      ]);
-      setRecipients(filteredRes.recipients);
-      setAllRecipientsForPreview(allRes.recipients);
-    } finally {
-      setLoadingRecipients(false);
-    }
-  }, [search, roleFilter, statusFilter]);
-
-  const fetchTemplate = useCallback(async () => {
-    const res = await api.getTemplate();
-    setTemplateSubject(res.template.subject);
-    setTemplateBody(res.template.body);
-    setSavedSubject(res.template.subject);
-    setSavedBody(res.template.body);
-    setTemplateUpdatedAt(res.template.updated_at);
-  }, []);
-
-  const fetchLogs = useCallback(async () => {
-    setLoadingLogs(true);
-    try {
-      const res = await api.listLogs({
-        mode: logMode,
-        status: logStatus,
-        search: logSearch,
-      });
-      setLogs(res.logs);
-    } finally {
-      setLoadingLogs(false);
-    }
-  }, [logMode, logStatus, logSearch]);
-
   const clearPrivateState = useCallback(() => {
     setConfig(null);
-    setStats(null);
-    setRecipients([]);
-    setAllRecipientsForPreview([]);
-    setLogs([]);
-    setTemplateSubject("");
-    setTemplateBody("");
-    setSavedSubject("");
-    setSavedBody("");
     setActiveJob(null);
     setIsAuthenticated(false);
-    setAdminUsername("");
   }, []);
 
-  // Register global 401 handler so expired tokens return to Sign In immediately
   useEffect(() => {
     setUnauthorizedHandler(() => {
       clearPrivateState();
@@ -139,7 +86,7 @@ export default function App() {
     return () => setUnauthorizedHandler(null);
   }, [clearPrivateState, notify]);
 
-  // Step 1: check auth status on boot (no private data requested until signed in)
+  // Check authentication status on load
   useEffect(() => {
     let mounted = true;
     (async () => {
@@ -147,18 +94,13 @@ export default function App() {
         const status = await api.getAuthStatus();
         if (!mounted) return;
         setAuthConfigured(Boolean(status.configured));
-        if (status.authenticated) {
-          setIsAuthenticated(true);
-          setAdminUsername(status.username || "admin");
-        } else {
-          setAuthToken("");
-          setIsAuthenticated(false);
-        }
+        setIsAuthenticated(Boolean(status.authenticated));
+        if (!status.authenticated) setAuthToken("");
         setBackendError("");
       } catch (err) {
         if (mounted) {
           setBackendError(
-            `Cannot reach the Aeora backend API (${err.message}). Wait ~30 seconds if Render is waking up, then refresh.`
+            `Cannot reach the Aeora backend (${err.message}). If Render is waking up, wait ~30 seconds and refresh.`
           );
         }
       } finally {
@@ -170,64 +112,31 @@ export default function App() {
     };
   }, []);
 
-  // Step 2: load dashboard data only AFTER authentication
+  // Load sender config once signed in
   useEffect(() => {
     if (!isAuthenticated) return;
     let mounted = true;
-    setLoadingStats(true);
     (async () => {
       try {
-        const cfg = await fetchStatsAndConfig();
-        if (mounted) setTestMode(cfg.test_mode_default);
-        await fetchTemplate();
-        const active = await api.getActiveJob();
-        if (mounted && active.job) {
-          setActiveJob(active.job);
+        const cfg = await api.getConfig();
+        if (mounted) {
+          setConfig(cfg);
+          setBackendError("");
         }
+        const active = await api.getActiveJob();
+        if (mounted && active.job) setActiveJob(active.job);
       } catch (err) {
         if (mounted && err.status !== 401) {
-          setBackendError(
-            `Cannot reach the Aeora backend API (${err.message}). Make sure the FastAPI server is running.`
-          );
+          notify(err.message, "error");
         }
-      } finally {
-        if (mounted) setLoadingStats(false);
       }
     })();
     return () => {
       mounted = false;
     };
-  }, [isAuthenticated, fetchStatsAndConfig, fetchTemplate]);
+  }, [isAuthenticated, notify]);
 
-  // Reload recipients when filters change (only when authenticated)
-  useEffect(() => {
-    if (!isAuthenticated) return;
-    fetchRecipients().catch(() => {});
-  }, [isAuthenticated, fetchRecipients]);
-
-  // Reload logs when filters/mode change (only when authenticated)
-  useEffect(() => {
-    if (!isAuthenticated) return;
-    fetchLogs().catch(() => {});
-  }, [isAuthenticated, fetchLogs]);
-
-  const handleLogin = async (username, password) => {
-    const res = await api.login(username, password);
-    setAuthToken(res.token);
-    setAdminUsername(res.username || username);
-    setBackendError("");
-    setIsAuthenticated(true);
-    notify("Signed in to Aeora Admin Dashboard.", "success");
-  };
-
-  const handleLogout = async () => {
-    await api.logout();
-    setAuthToken("");
-    clearPrivateState();
-    notify("Signed out successfully.", "info");
-  };
-
-  // Poll active background send job until finished
+  // Poll active send job for live progress
   useEffect(() => {
     if (!activeJob || activeJob.state !== "running") {
       if (pollRef.current) {
@@ -244,22 +153,19 @@ export default function App() {
         if (res.job.state !== "running") {
           clearInterval(pollRef.current);
           pollRef.current = null;
-          await Promise.all([
-            fetchStatsAndConfig(),
-            fetchRecipients(),
-            fetchLogs(),
-          ]);
           if (res.job.state === "completed") {
             notify(
-              `${res.job.test_mode ? "Test run" : "Email campaign"} complete: ${res.job.sent} sent, ${res.job.failed} failed.`,
+              `Done! Sent ${res.job.sent} email(s)${
+                res.job.failed > 0 ? `, ${res.job.failed} failed` : ""
+              }.`,
               res.job.failed > 0 ? "info" : "success"
             );
           } else {
-            notify(res.job.error || "Sending job failed.", "error");
+            notify(res.job.error || "Sending failed.", "error");
           }
         }
       } catch {
-        // Silently retry on next tick if transient hiccup occurs.
+        // Retry on next tick
       }
     }, 1000);
 
@@ -269,78 +175,63 @@ export default function App() {
         pollRef.current = null;
       }
     };
-  }, [activeJob, fetchStatsAndConfig, fetchRecipients, fetchLogs, notify]);
+  }, [activeJob, notify]);
 
-  const handleRefreshAll = async () => {
-    setRefreshing(true);
-    try {
-      await Promise.all([
-        fetchStatsAndConfig(),
-        fetchRecipients(),
-        fetchTemplate(),
-        fetchLogs(),
-      ]);
-      notify("Dashboard refreshed.", "info");
-    } catch (err) {
-      notify(err.message, "error");
-    } finally {
-      setRefreshing(false);
+  const handleLogin = async (username, password) => {
+    const res = await api.login(username, password);
+    setAuthToken(res.token);
+    setBackendError("");
+    setIsAuthenticated(true);
+  };
+
+  const handleLogout = async () => {
+    await api.logout();
+    setAuthToken("");
+    clearPrivateState();
+  };
+
+  const handleSendClick = () => {
+    if (parsed.valid.length === 0) {
+      notify("Please enter at least one valid email address.", "error");
+      return;
     }
+    if (!subject.trim()) {
+      notify("Please enter an email subject.", "error");
+      return;
+    }
+    if (!body.trim()) {
+      notify("Please enter an email body.", "error");
+      return;
+    }
+    if (config && !config.smtp_configured) {
+      notify("Email provider is not configured on the backend yet.", "error");
+      return;
+    }
+    setConfirmOpen(true);
   };
 
-  const handleRecipientsChanged = async () => {
-    await Promise.all([fetchStatsAndConfig(), fetchRecipients()]);
-  };
-
-  const handleSaveTemplate = async () => {
-    setSavingTemplate(true);
+  const handleConfirmSend = async () => {
+    setStartingSend(true);
     try {
-      const res = await api.saveTemplate({
-        subject: templateSubject,
-        body: templateBody,
+      const res = await api.sendDirect({
+        emails: parsed.valid,
+        subject: subject.trim(),
+        body,
+        is_html: true,
       });
-      setSavedSubject(res.template.subject);
-      setSavedBody(res.template.body);
-      setTemplateUpdatedAt(res.template.updated_at);
-      notify("Email template saved successfully.", "success");
+      setActiveJob(res.job);
+      setConfirmOpen(false);
     } catch (err) {
       notify(err.message, "error");
     } finally {
-      setSavingTemplate(false);
-    }
-  };
-
-  const handleToggleMode = () => {
-    if (testMode) {
-      setLiveModeModalOpen(true);
-    } else {
-      setTestMode(true);
-      notify("Switched back to safe Test Mode.", "info");
-    }
-  };
-
-  const handleJobStarted = (job) => {
-    setActiveJob(job);
-    setLogMode(job.test_mode ? "test" : "production");
-  };
-
-  const handleClearTestLogs = async () => {
-    try {
-      const res = await api.clearTestLogs();
-      notify(res.message, "success");
-      await Promise.all([fetchStatsAndConfig(), fetchLogs()]);
-    } catch (err) {
-      notify(err.message, "error");
+      setStartingSend(false);
     }
   };
 
   if (authChecking) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-sand">
-        <div className="flex flex-col items-center gap-3 text-slate-500">
-          <Loader2 className="h-7 w-7 animate-spin text-aeora-700" />
-          <p className="text-xs font-medium">Checking secure session...</p>
-        </div>
+      <div className="flex min-h-screen items-center justify-center bg-[#FFF2E6]">
+        <Loader2 className="h-7 w-7 animate-spin text-[#BA687E]" />
       </div>
     );
   }
@@ -358,133 +249,265 @@ export default function App() {
     );
   }
 
+  const fromEmailDisplay =
+    config?.sender_email || config?.sender_email_masked || "Not configured";
+  const progressPct =
+    activeJob && activeJob.total > 0
+      ? Math.round((activeJob.processed / activeJob.total) * 100)
+      : 0;
+
   return (
-    <div className="min-h-screen bg-sand">
-      <Header
-        testMode={testMode}
-        onToggleMode={handleToggleMode}
-        smtpConfigured={Boolean(config?.smtp_configured)}
-        emailProvider={config?.email_provider || "none"}
-        onRefresh={handleRefreshAll}
-        refreshing={refreshing}
-        adminUsername={adminUsername}
-        onLogout={handleLogout}
-      />
+    <div className="flex min-h-screen items-center justify-center bg-[#FFF2E6] px-4 py-8 sm:px-6 lg:px-8">
+      <div className="w-full max-w-6xl rounded-2xl border border-[#F2D5DC] bg-white p-6 shadow-[0_8px_32px_rgba(186,104,126,0.08)] sm:p-8">
+        {/* Heading row */}
+        <div className="mb-6 flex items-center justify-between gap-4">
+          <h1 className="text-xl font-bold tracking-tight text-[#BA687E] sm:text-2xl">
+            Aeora Email Sender
+          </h1>
+          <button
+            onClick={handleLogout}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#EED7DE] px-3 py-1.5 text-xs font-medium text-slate-500 transition hover:bg-[#FFF5F0] hover:text-[#BA687E]"
+            title="Sign out"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            Logout
+          </button>
+        </div>
 
-      <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 lg:px-8">
-        {backendError && (
-          <div className="flex items-start gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-5 py-4 text-sm text-rose-800 shadow-sm">
-            <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
+        {/* Two-column layout matching reference */}
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          {/* Left Column */}
+          <div className="flex flex-col gap-4 lg:col-span-5">
+            {/* From Email */}
             <div>
-              <p className="font-semibold">Backend Connection Error</p>
-              <p className="mt-0.5 text-xs text-rose-700">{backendError}</p>
+              <label
+                htmlFor="from-email"
+                className="mb-1.5 block text-xs font-semibold text-slate-700"
+              >
+                From Email
+              </label>
+              <input
+                id="from-email"
+                type="text"
+                readOnly
+                value={fromEmailDisplay}
+                className="w-full cursor-default rounded-lg border border-[#EBDAD0] bg-[#FFF4E9] px-3.5 py-2.5 text-sm font-medium text-slate-700 focus:outline-none"
+              />
             </div>
-          </div>
-        )}
 
-        <StatsCards stats={stats} loading={loadingStats} />
-
-        <RecipientSection
-          recipients={recipients}
-          loading={loadingRecipients}
-          search={search}
-          onSearchChange={setSearch}
-          roleFilter={roleFilter}
-          onRoleFilterChange={setRoleFilter}
-          statusFilter={statusFilter}
-          onStatusFilterChange={setStatusFilter}
-          onChanged={handleRecipientsChanged}
-          notify={notify}
-        />
-
-        <TemplateSection
-          subject={templateSubject}
-          body={templateBody}
-          updatedAt={templateUpdatedAt}
-          onSubjectChange={setTemplateSubject}
-          onBodyChange={setTemplateBody}
-          onSave={handleSaveTemplate}
-          saving={savingTemplate}
-          dirty={templateDirty}
-          testMode={testMode}
-          recipients={allRecipientsForPreview}
-        />
-
-        <SendSection
-          stats={stats}
-          config={config}
-          testMode={testMode}
-          activeJob={activeJob}
-          templateDirty={templateDirty}
-          onSaveTemplateFirst={handleSaveTemplate}
-          onJobStarted={handleJobStarted}
-          notify={notify}
-        />
-
-        <LogsSection
-          logs={logs}
-          loading={loadingLogs}
-          logMode={logMode}
-          onLogModeChange={(mode) => {
-            setLogMode(mode);
-            setLogStatus("All");
-          }}
-          logStatus={logStatus}
-          onLogStatusChange={setLogStatus}
-          logSearch={logSearch}
-          onLogSearchChange={setLogSearch}
-          prodCount={stats?.production_logs_count ?? 0}
-          testCount={stats?.test_logs_count ?? 0}
-          onClearTestLogs={handleClearTestLogs}
-        />
-      </main>
-
-      <footer className="border-t border-slate-200/80 bg-white/60 py-5 text-center text-xs text-slate-500">
-        AEORA – Email Management Dashboard · Secure individual delivery via Gmail SMTP · Credentials stay strictly on the backend
-      </footer>
-
-      {/* Switch to Live Mode confirmation modal */}
-      {liveModeModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-2.5 text-rose-700">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-rose-100">
-                  <ShieldAlert className="h-5 w-5" />
-                </div>
-                <h3 className="text-lg font-bold text-slate-900">
-                  Switch to Live Mode?
-                </h3>
+            {/* To Emails */}
+            <div className="flex flex-1 flex-col">
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <label
+                  htmlFor="to-emails"
+                  className="text-xs font-semibold text-slate-700"
+                >
+                  To Emails (one email per line)
+                </label>
+                <span className="text-xs font-medium text-[#BA687E]">
+                  {parsed.valid.length}{" "}
+                  {parsed.valid.length === 1 ? "recipient" : "recipients"}
+                </span>
               </div>
-              <button
-                onClick={() => setLiveModeModalOpen(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              <textarea
+                id="to-emails"
+                value={toEmailsText}
+                onChange={(e) => setToEmailsText(e.target.value)}
+                placeholder={"alice@example.com\nbob@example.com"}
+                className="min-h-[260px] w-full flex-1 resize-y rounded-lg border border-[#E8D7DC] bg-white px-3.5 py-3 text-sm leading-relaxed text-slate-800 placeholder:text-slate-400 focus:border-[#BA687E] focus:outline-none focus:ring-2 focus:ring-[#F4DAE1]"
+              />
+              {(parsed.invalid.length > 0 || parsed.duplicates > 0) && (
+                <p className="mt-1.5 text-[11px] text-rose-600">
+                  {parsed.invalid.length > 0 && (
+                    <span>
+                      {parsed.invalid.length} invalid email(s) ignored
+                    </span>
+                  )}
+                  {parsed.invalid.length > 0 && parsed.duplicates > 0 && " · "}
+                  {parsed.duplicates > 0 && (
+                    <span>{parsed.duplicates} duplicate(s) removed</span>
+                  )}
+                </p>
+              )}
+            </div>
+
+            {/* Subject */}
+            <div>
+              <label
+                htmlFor="email-subject"
+                className="mb-1.5 block text-xs font-semibold text-slate-700"
               >
-                <X className="h-5 w-5" />
+                Subject
+              </label>
+              <input
+                id="email-subject"
+                type="text"
+                value={subject}
+                onChange={(e) => setSubject(e.target.value)}
+                placeholder="Enter email subject"
+                className="w-full rounded-lg border border-[#E8D7DC] bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 focus:border-[#BA687E] focus:outline-none focus:ring-2 focus:ring-[#F4DAE1]"
+              />
+            </div>
+
+            {/* Send button */}
+            <button
+              type="button"
+              onClick={handleSendClick}
+              disabled={isSending}
+              className="mt-1 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#BA687E] px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[#A45469] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {isSending ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Sending ({activeJob.processed}/{activeJob.total})...
+                </>
+              ) : (
+                "Send Emails Individually"
+              )}
+            </button>
+
+            {/* Compact status bar when sending or just finished */}
+            {activeJob && (
+              <div
+                className={`rounded-lg border px-3.5 py-2.5 text-xs ${
+                  activeJob.state === "running"
+                    ? "border-[#EBCAD3] bg-[#FFF5F7] text-[#8E4357]"
+                    : activeJob.state === "failed"
+                    ? "border-rose-200 bg-rose-50 text-rose-800"
+                    : "border-emerald-200 bg-emerald-50 text-emerald-800"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 font-semibold">
+                  <span className="flex items-center gap-1.5">
+                    {activeJob.state === "running" ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : activeJob.state === "failed" ? (
+                      <AlertCircle className="h-3.5 w-3.5" />
+                    ) : (
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                    )}
+                    {activeJob.state === "running"
+                      ? `Sending to ${activeJob.current_recipient || "..."}`
+                      : activeJob.state === "failed"
+                      ? "Stopped with error"
+                      : `Sent ${activeJob.sent} · Failed ${activeJob.failed}`}
+                  </span>
+                  <span>{progressPct}%</span>
+                </div>
+                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/80">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${
+                      activeJob.state === "failed"
+                        ? "bg-rose-500"
+                        : activeJob.state === "completed"
+                        ? "bg-emerald-500"
+                        : "bg-[#BA687E]"
+                    }`}
+                    style={{ width: `${progressPct}%` }}
+                  />
+                </div>
+                {activeJob.error && (
+                  <p className="mt-1.5 text-[11px]">{activeJob.error}</p>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Right Column: Body (HTML supported) + HTML / Preview toggle */}
+          <div className="flex flex-col lg:col-span-7">
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <label
+                htmlFor="email-body"
+                className="text-xs font-semibold text-slate-700"
+              >
+                Body (HTML supported)
+              </label>
+              <div className="inline-flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setBodyTab("html")}
+                  className={`rounded-md px-3 py-1 text-xs font-semibold transition ${
+                    bodyTab === "html"
+                      ? "bg-[#BA687E] text-white shadow-sm"
+                      : "bg-[#FCEEE7] text-slate-600 hover:bg-[#F7E0D4]"
+                  }`}
+                >
+                  HTML
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBodyTab("preview")}
+                  className={`rounded-md px-3 py-1 text-xs font-semibold transition ${
+                    bodyTab === "preview"
+                      ? "bg-[#BA687E] text-white shadow-sm"
+                      : "bg-[#FCEEE7] text-slate-600 hover:bg-[#F7E0D4]"
+                  }`}
+                >
+                  Preview
+                </button>
+              </div>
+            </div>
+
+            {bodyTab === "html" ? (
+              <textarea
+                id="email-body"
+                value={body}
+                onChange={(e) => setBody(e.target.value)}
+                placeholder={"<h1>Hello!</h1>\n<p>Your HTML email body goes here.</p>"}
+                spellCheck={false}
+                className="min-h-[430px] w-full flex-1 resize-y rounded-lg border border-[#E8D7DC] bg-white px-4 py-3 font-mono text-[13px] leading-relaxed text-slate-700 placeholder:text-slate-400 focus:border-[#BA687E] focus:outline-none focus:ring-2 focus:ring-[#F4DAE1]"
+              />
+            ) : (
+              <div className="min-h-[430px] w-full flex-1 overflow-hidden rounded-lg border border-[#E8D7DC] bg-white">
+                <iframe
+                  title="Email HTML Preview"
+                  sandbox=""
+                  srcDoc={body || "<p style='color:#94a3b8;font-family:sans-serif'>Nothing to preview yet.</p>"}
+                  className="h-full min-h-[430px] w-full border-0 bg-white"
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Minimal Send Confirmation Modal */}
+      {confirmOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-sm rounded-2xl border border-[#F0D5DC] bg-white p-6 shadow-xl">
+            <div className="flex items-start justify-between gap-2">
+              <h2 className="text-base font-bold text-slate-900">
+                Confirm Sending
+              </h2>
+              <button
+                onClick={() => setConfirmOpen(false)}
+                className="rounded-md p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" />
               </button>
             </div>
-            <p className="mt-3 text-sm leading-relaxed text-slate-600">
-              In <strong>Live Mode</strong>, clicking any Send button will prepare real emails for actual Clients, Therapists, and Trainees (you will still be asked to type <code>SEND</code> before anything goes out).
+            <p className="mt-2.5 text-sm text-slate-600">
+              Send <strong>{parsed.valid.length}</strong> individual email
+              {parsed.valid.length === 1 ? "" : "s"} with subject{" "}
+              <strong>“{subject.trim()}”</strong>?
             </p>
-            <p className="mt-2 text-xs text-slate-500">
-              Only switch after confirming your Test Mode emails look perfect.
+            <p className="mt-1.5 text-xs text-slate-400">
+              Each recipient receives a separate email (no CC/BCC).
             </p>
-            <div className="mt-5 flex justify-end gap-2.5">
+            <div className="mt-5 flex justify-end gap-2">
               <button
-                onClick={() => setLiveModeModalOpen(false)}
-                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                onClick={() => setConfirmOpen(false)}
+                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
               >
-                Stay in Test Mode
+                Cancel
               </button>
               <button
-                onClick={() => {
-                  setTestMode(false);
-                  setLiveModeModalOpen(false);
-                  notify("Live Mode enabled. Explicit SEND confirmation is still required before sending.", "info");
-                }}
-                className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700"
+                onClick={handleConfirmSend}
+                disabled={startingSend}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#BA687E] px-4 py-2 text-xs font-semibold text-white hover:bg-[#A45469] disabled:opacity-60"
               >
-                Enable Live Mode
+                {startingSend && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Send Now
               </button>
             </div>
           </div>

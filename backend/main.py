@@ -14,6 +14,7 @@ import database
 import email_service
 import excel_service
 from schemas import (
+    DirectSendRequest,
     LoginRequest,
     RecipientCreate,
     RecipientUpdate,
@@ -118,6 +119,7 @@ def get_safe_config() -> dict[str, Any]:
         "smtp_configured": config.is_email_configured(),
         "email_configured": config.is_email_configured(),
         "email_provider": provider,
+        "sender_email": active_sender,
         "sender_email_masked": (
             config.mask_email(active_sender) if active_sender else ""
         ),
@@ -456,6 +458,79 @@ def start_send(payload: SendStartRequest) -> dict[str, Any]:
             if payload.test_mode
             else f"Started sending {len(targets)} individual email(s) to {payload.category}."
         ),
+    }
+
+
+@app.post("/api/send/direct", dependencies=[Depends(auth.require_admin)])
+def start_direct_send(payload: DirectSendRequest) -> dict[str, Any]:
+    """Send individual HTML or plain-text emails to addresses pasted directly."""
+    if not config.is_email_configured():
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "No email provider is configured yet. Add BREVO_API_KEY "
+                "(recommended on Render) or Gmail SMTP credentials on the backend."
+            ),
+        )
+
+    subject = payload.subject.strip()
+    body = payload.body.strip()
+    if not subject:
+        raise HTTPException(status_code=400, detail="Please enter an email subject.")
+    if not body:
+        raise HTTPException(status_code=400, detail="Please enter an email body.")
+
+    unique_valid: list[str] = []
+    seen: set[str] = set()
+    invalid: list[str] = []
+    for raw in payload.emails:
+        cleaned = raw.strip()
+        if not cleaned:
+            continue
+        if not excel_service.is_valid_email(cleaned):
+            invalid.append(cleaned)
+            continue
+        key = cleaned.lower()
+        if key not in seen:
+            seen.add(key)
+            unique_valid.append(cleaned)
+
+    if not unique_valid:
+        detail = "Please enter at least one valid email address."
+        if invalid:
+            detail = f"Invalid email address(es): {', '.join(invalid[:5])}"
+        raise HTTPException(status_code=400, detail=detail)
+
+    if len(unique_valid) > config.MAX_EMAILS_PER_BATCH:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"You entered {len(unique_valid)} recipients, which exceeds the limit "
+                f"of {config.MAX_EMAILS_PER_BATCH}."
+            ),
+        )
+
+    delay = (
+        config.EMAIL_DELAY_SECONDS
+        if payload.delay_seconds is None
+        else payload.delay_seconds
+    )
+
+    try:
+        job = email_service.start_direct_send_job(
+            emails=unique_valid,
+            subject=subject,
+            body=payload.body,
+            is_html=payload.is_html,
+            delay_seconds=delay,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+    return {
+        "job": job,
+        "invalid_skipped": invalid,
+        "message": f"Sending {len(unique_valid)} individual email(s)...",
     }
 
 
