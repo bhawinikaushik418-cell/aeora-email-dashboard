@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Loader2, LogOut, CheckCircle2, AlertCircle, X } from "lucide-react";
+import { Loader2, LogOut, CheckCircle2, AlertCircle, X, Upload } from "lucide-react";
 import { api, setAuthToken, setUnauthorizedHandler } from "./api";
 import LoginScreen from "./components/LoginScreen";
 import ToastContainer from "./components/Toast";
@@ -54,6 +54,12 @@ export default function App() {
   const [startingSend, setStartingSend] = useState(false);
   const [activeJob, setActiveJob] = useState(null);
   const pollRef = useRef(null);
+
+  // Subtle role loader & Excel upload
+  const fileInputRef = useRef(null);
+  const [uploadingExcel, setUploadingExcel] = useState(false);
+  const [loadingRole, setLoadingRole] = useState("");
+  const [activeRoleChip, setActiveRoleChip] = useState("");
 
   const [toasts, setToasts] = useState([]);
 
@@ -190,6 +196,47 @@ export default function App() {
     clearPrivateState();
   };
 
+  const handleLoadRoleEmails = async (role) => {
+    setLoadingRole(role);
+    try {
+      const res = await api.listRecipients({ role: role === "All" ? "" : role });
+      const emails = (res.recipients || []).map((r) => r.email).filter(Boolean);
+      setToEmailsText(emails.join("\n"));
+      setActiveRoleChip(role);
+      const label = role === "All" ? "recipient(s)" : `${role.toLowerCase()}(s)`;
+      notify(
+        emails.length
+          ? `Loaded ${emails.length} ${label} into To Emails.`
+          : `No ${label} found yet. Upload an Excel file first.`,
+        emails.length ? "success" : "info"
+      );
+    } catch (err) {
+      notify(err.message, "error");
+    } finally {
+      setLoadingRole("");
+    }
+  };
+
+  const handleExcelUpload = async (file) => {
+    if (!file) return;
+    setUploadingExcel(true);
+    try {
+      const res = await api.uploadExcel(file);
+      notify(
+        `Uploaded: ${res.added_count} added${
+          res.skipped_count ? `, ${res.skipped_count} skipped` : ""
+        }. Click a group button to load emails.`,
+        "success"
+      );
+      await handleLoadRoleEmails(activeRoleChip || "All");
+    } catch (err) {
+      notify(err.message, "error");
+    } finally {
+      setUploadingExcel(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
+
   const handleSendClick = () => {
     if (parsed.valid.length === 0) {
       notify("Please enter at least one valid email address.", "error");
@@ -309,12 +356,69 @@ export default function App() {
                   {parsed.valid.length === 1 ? "recipient" : "recipients"}
                 </span>
               </div>
+
+              {/* Subtle group quick-fill chips + Excel upload */}
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5">
+                <div className="flex flex-wrap items-center gap-1">
+                  {[
+                    { key: "Client", label: "Clients" },
+                    { key: "Therapist", label: "Therapists" },
+                    { key: "Trainee", label: "Trainees" },
+                    { key: "All", label: "All" },
+                  ].map((chip) => {
+                    const active = activeRoleChip === chip.key;
+                    const busy = loadingRole === chip.key;
+                    return (
+                      <button
+                        key={chip.key}
+                        type="button"
+                        onClick={() => handleLoadRoleEmails(chip.key)}
+                        disabled={Boolean(loadingRole)}
+                        className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                          active
+                            ? "bg-[#BA687E] text-white"
+                            : "bg-[#FCEEE7] text-slate-600 hover:bg-[#F7E0D4]"
+                        }`}
+                      >
+                        {busy && <Loader2 className="h-3 w-3 animate-spin" />}
+                        {chip.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={uploadingExcel}
+                  className="inline-flex items-center gap-1 rounded-md border border-[#EED7DE] bg-white px-2 py-1 text-[11px] font-medium text-[#BA687E] transition hover:bg-[#FFF5F0] disabled:opacity-60"
+                  title="Upload Excel (.xlsx) or CSV with Name, Email, Role columns"
+                >
+                  {uploadingExcel ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Upload className="h-3 w-3" />
+                  )}
+                  Excel
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".xlsx,.xls,.csv"
+                  className="hidden"
+                  onChange={(e) => handleExcelUpload(e.target.files?.[0])}
+                />
+              </div>
+
               <textarea
                 id="to-emails"
                 value={toEmailsText}
-                onChange={(e) => setToEmailsText(e.target.value)}
+                onChange={(e) => {
+                  setToEmailsText(e.target.value);
+                  setActiveRoleChip("");
+                }}
                 placeholder={"alice@example.com\nbob@example.com"}
-                className="min-h-[260px] w-full flex-1 resize-y rounded-lg border border-[#E8D7DC] bg-white px-3.5 py-3 text-sm leading-relaxed text-slate-800 placeholder:text-slate-400 focus:border-[#BA687E] focus:outline-none focus:ring-2 focus:ring-[#F4DAE1]"
+                className="min-h-[230px] w-full flex-1 resize-y rounded-lg border border-[#E8D7DC] bg-white px-3.5 py-3 text-sm leading-relaxed text-slate-800 placeholder:text-slate-400 focus:border-[#BA687E] focus:outline-none focus:ring-2 focus:ring-[#F4DAE1]"
               />
               {(parsed.invalid.length > 0 || parsed.duplicates > 0) && (
                 <p className="mt-1.5 text-[11px] text-rose-600">
