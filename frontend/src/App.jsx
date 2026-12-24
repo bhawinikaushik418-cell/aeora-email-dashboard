@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Loader2, LogOut, CheckCircle2, AlertCircle, X, Upload } from "lucide-react";
+import { Loader2, LogOut, CheckCircle2, AlertCircle, X, Upload, Leaf, Send } from "lucide-react";
 import { api, setAuthToken, setUnauthorizedHandler } from "./api";
 import LoginScreen from "./components/LoginScreen";
 import ToastContainer from "./components/Toast";
@@ -277,8 +277,8 @@ export default function App() {
 
   if (authChecking) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#FFF2E6]">
-        <Loader2 className="h-7 w-7 animate-spin text-[#BA687E]" />
+      <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-[#EEF5F3] via-[#F4F8F7] to-[#E6F0EC]">
+        <Loader2 className="h-7 w-7 animate-spin text-[#1B645D]" />
       </div>
     );
   }
@@ -304,16 +304,28 @@ export default function App() {
       : 0;
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#FFF2E6] px-4 py-8 sm:px-6 lg:px-8">
-      <div className="w-full max-w-6xl rounded-2xl border border-[#F2D5DC] bg-white p-6 shadow-[0_8px_32px_rgba(186,104,126,0.08)] sm:p-8">
+    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-[#EEF5F3] via-[#F4F8F7] to-[#E6F0EC] px-4 py-8 sm:px-6 lg:px-8">
+      <div className="w-full max-w-6xl overflow-hidden rounded-3xl border border-[#D5E4DF] bg-white shadow-[0_12px_38px_rgba(19,79,74,0.08)]">
+        <div className="h-1.5 w-full bg-gradient-to-r from-[#134F4A] via-[#2C7E75] to-[#63AEA4]" />
+        <div className="p-6 sm:p-8">
         {/* Heading row */}
-        <div className="mb-6 flex items-center justify-between gap-4">
-          <h1 className="text-xl font-bold tracking-tight text-[#BA687E] sm:text-2xl">
-            Aeora Email Sender
-          </h1>
+        <div className="mb-6 flex items-center justify-between gap-4 border-b border-[#EBF2EF] pb-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#EDF5F3] text-[#1B645D] ring-1 ring-[#CFE0DB]">
+              <Leaf className="h-5 w-5" />
+            </div>
+            <div>
+              <h1 className="text-xl font-bold tracking-tight text-[#134F4A] sm:text-2xl">
+                Aeora Email Sender
+              </h1>
+              <p className="text-xs text-slate-500">
+                Individual email delivery for Clients, Therapists &amp; Trainees
+              </p>
+            </div>
+          </div>
           <button
             onClick={handleLogout}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#EED7DE] px-3 py-1.5 text-xs font-medium text-slate-500 transition hover:bg-[#FFF5F0] hover:text-[#BA687E]"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#D5E4DF] bg-[#FAFDFC] px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-[#EDF5F3] hover:text-[#134F4A]"
             title="Sign out"
           >
             <LogOut className="h-3.5 w-3.5" />
@@ -338,7 +350,7 @@ export default function App() {
                 type="text"
                 readOnly
                 value={fromEmailDisplay}
-                className="w-full cursor-default rounded-lg border border-[#EBDAD0] bg-[#FFF4E9] px-3.5 py-2.5 text-sm font-medium text-slate-700 focus:outline-none"
+                className="w-full cursor-default rounded-xl border border-[#CFE0DB] bg-[#EDF5F3] px-3.5 py-2.5 text-sm font-medium text-[#134F4A] focus:outline-none"
               />
             </div>
 
@@ -351,7 +363,7 @@ export default function App() {
                 >
                   To Emails (one email per line)
                 </label>
-                <span className="text-xs font-medium text-[#BA687E]">
+                <span className="rounded-full bg-[#EDF5F3] px-2.5 py-0.5 text-[11px] font-semibold text-[#1B645D]">
                   {parsed.valid.length}{" "}
                   {parsed.valid.length === 1 ? "recipient" : "recipients"}
                 </span>
@@ -374,10 +386,10 @@ export default function App() {
                         type="button"
                         onClick={() => handleLoadRoleEmails(chip.key)}
                         disabled={Boolean(loadingRole)}
-                        className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                        className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
                           active
-                            ? "bg-[#BA687E] text-white"
-                            : "bg-[#FCEEE7] text-slate-600 hover:bg-[#F7E0D4]"
+                            ? "bg-[#1B645D] text-white shadow-sm"
+                            : "bg-[#EDF5F3] text-[#28534E] hover:bg-[#DDECE7]"
                         }`}
                       >
                         {busy && <Loader2 className="h-3 w-3 animate-spin" />}
@@ -391,7 +403,7 @@ export default function App() {
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   disabled={uploadingExcel}
-                  className="inline-flex items-center gap-1 rounded-md border border-[#EED7DE] bg-white px-2 py-1 text-[11px] font-medium text-[#BA687E] transition hover:bg-[#FFF5F0] disabled:opacity-60"
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#CFE0DB] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1B645D] transition hover:bg-[#EDF5F3] disabled:opacity-60"
                   title="Upload Excel (.xlsx) or CSV with Name, Email, Role columns"
                 >
                   {uploadingExcel ? (
@@ -418,7 +430,7 @@ export default function App() {
                   setActiveRoleChip("");
                 }}
                 placeholder={"alice@example.com\nbob@example.com"}
-                className="min-h-[230px] w-full flex-1 resize-y rounded-lg border border-[#E8D7DC] bg-white px-3.5 py-3 text-sm leading-relaxed text-slate-800 placeholder:text-slate-400 focus:border-[#BA687E] focus:outline-none focus:ring-2 focus:ring-[#F4DAE1]"
+                className="min-h-[230px] w-full flex-1 resize-y rounded-xl border border-[#CFE0DB] bg-[#FAFDFC] px-3.5 py-3 text-sm leading-relaxed text-slate-800 placeholder:text-slate-400 focus:border-[#1B645D] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#CBE4DF]"
               />
               {(parsed.invalid.length > 0 || parsed.duplicates > 0) && (
                 <p className="mt-1.5 text-[11px] text-rose-600">
@@ -449,7 +461,7 @@ export default function App() {
                 value={subject}
                 onChange={(e) => setSubject(e.target.value)}
                 placeholder="Enter email subject"
-                className="w-full rounded-lg border border-[#E8D7DC] bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 focus:border-[#BA687E] focus:outline-none focus:ring-2 focus:ring-[#F4DAE1]"
+                className="w-full rounded-xl border border-[#CFE0DB] bg-[#FAFDFC] px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 focus:border-[#1B645D] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#CBE4DF]"
               />
             </div>
 
@@ -458,7 +470,7 @@ export default function App() {
               type="button"
               onClick={handleSendClick}
               disabled={isSending}
-              className="mt-1 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#BA687E] px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[#A45469] disabled:cursor-not-allowed disabled:opacity-60"
+              className="mt-1 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#1B645D] px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[#134F4A] disabled:cursor-not-allowed disabled:opacity-60"
             >
               {isSending ? (
                 <>
@@ -466,16 +478,19 @@ export default function App() {
                   Sending ({activeJob.processed}/{activeJob.total})...
                 </>
               ) : (
-                "Send Emails Individually"
+                <>
+                  <Send className="h-4 w-4" />
+                  Send Emails Individually
+                </>
               )}
             </button>
 
             {/* Compact status bar when sending or just finished */}
             {activeJob && (
               <div
-                className={`rounded-lg border px-3.5 py-2.5 text-xs ${
+                className={`rounded-xl border px-3.5 py-2.5 text-xs ${
                   activeJob.state === "running"
-                    ? "border-[#EBCAD3] bg-[#FFF5F7] text-[#8E4357]"
+                    ? "border-[#CBE4DF] bg-[#EDF5F3] text-[#134F4A]"
                     : activeJob.state === "failed"
                     ? "border-rose-200 bg-rose-50 text-rose-800"
                     : "border-emerald-200 bg-emerald-50 text-emerald-800"
@@ -505,7 +520,7 @@ export default function App() {
                         ? "bg-rose-500"
                         : activeJob.state === "completed"
                         ? "bg-emerald-500"
-                        : "bg-[#BA687E]"
+                        : "bg-[#1B645D]"
                     }`}
                     style={{ width: `${progressPct}%` }}
                   />
@@ -526,14 +541,14 @@ export default function App() {
               >
                 Body (HTML supported)
               </label>
-              <div className="inline-flex items-center gap-1.5">
+              <div className="inline-flex items-center gap-1 rounded-lg bg-[#EDF5F3] p-0.5">
                 <button
                   type="button"
                   onClick={() => setBodyTab("html")}
                   className={`rounded-md px-3 py-1 text-xs font-semibold transition ${
                     bodyTab === "html"
-                      ? "bg-[#BA687E] text-white shadow-sm"
-                      : "bg-[#FCEEE7] text-slate-600 hover:bg-[#F7E0D4]"
+                      ? "bg-[#1B645D] text-white shadow-sm"
+                      : "text-[#28534E] hover:text-[#134F4A]"
                   }`}
                 >
                   HTML
@@ -543,8 +558,8 @@ export default function App() {
                   onClick={() => setBodyTab("preview")}
                   className={`rounded-md px-3 py-1 text-xs font-semibold transition ${
                     bodyTab === "preview"
-                      ? "bg-[#BA687E] text-white shadow-sm"
-                      : "bg-[#FCEEE7] text-slate-600 hover:bg-[#F7E0D4]"
+                      ? "bg-[#1B645D] text-white shadow-sm"
+                      : "text-[#28534E] hover:text-[#134F4A]"
                   }`}
                 >
                   Preview
@@ -559,10 +574,10 @@ export default function App() {
                 onChange={(e) => setBody(e.target.value)}
                 placeholder={"<h1>Hello!</h1>\n<p>Your HTML email body goes here.</p>"}
                 spellCheck={false}
-                className="min-h-[430px] w-full flex-1 resize-y rounded-lg border border-[#E8D7DC] bg-white px-4 py-3 font-mono text-[13px] leading-relaxed text-slate-700 placeholder:text-slate-400 focus:border-[#BA687E] focus:outline-none focus:ring-2 focus:ring-[#F4DAE1]"
+                className="min-h-[430px] w-full flex-1 resize-y rounded-xl border border-[#CFE0DB] bg-[#FAFDFC] px-4 py-3 font-mono text-[13px] leading-relaxed text-slate-700 placeholder:text-slate-400 focus:border-[#1B645D] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#CBE4DF]"
               />
             ) : (
-              <div className="min-h-[430px] w-full flex-1 overflow-hidden rounded-lg border border-[#E8D7DC] bg-white">
+              <div className="min-h-[430px] w-full flex-1 overflow-hidden rounded-xl border border-[#CFE0DB] bg-white">
                 <iframe
                   title="Email HTML Preview"
                   sandbox=""
@@ -573,14 +588,15 @@ export default function App() {
             )}
           </div>
         </div>
+        </div>
       </div>
 
       {/* Minimal Send Confirmation Modal */}
       {confirmOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-sm rounded-2xl border border-[#F0D5DC] bg-white p-6 shadow-xl">
+          <div className="w-full max-w-sm rounded-2xl border border-[#D5E4DF] bg-white p-6 shadow-xl">
             <div className="flex items-start justify-between gap-2">
-              <h2 className="text-base font-bold text-slate-900">
+              <h2 className="text-base font-bold text-[#134F4A]">
                 Confirm Sending
               </h2>
               <button
@@ -601,14 +617,14 @@ export default function App() {
             <div className="mt-5 flex justify-end gap-2">
               <button
                 onClick={() => setConfirmOpen(false)}
-                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
               >
                 Cancel
               </button>
               <button
                 onClick={handleConfirmSend}
                 disabled={startingSend}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#BA687E] px-4 py-2 text-xs font-semibold text-white hover:bg-[#A45469] disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#1B645D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#134F4A] disabled:opacity-60"
               >
                 {startingSend && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 Send Now
